@@ -97,8 +97,10 @@ nav#nav{position:relative;display:flex;flex-direction:column;min-height:0;margin
 .srow .sg{margin-top:4px}
 .smain{flex:1;min-width:0;display:flex;flex-direction:column}
 .srow .sn{font-size:13.5px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.srow.unread .sn{font-weight:680}
+/* title only: use the room for the whole title */
+.srow .sn:only-child{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .ss{display:flex;align-items:center;gap:4px;font-size:11.5px;line-height:1.4;color:var(--faint);white-space:nowrap;overflow:hidden}.ss .sl{overflow:hidden;text-overflow:ellipsis;min-width:0}.ss .sp{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis}
-.pdot{width:6px;height:6px;border-radius:50%;flex:none;background:hsl(var(--h) 46% 52%)}
+.pdot.solo{margin-top:7px}.pdot{width:6px;height:6px;border-radius:50%;flex:none;background:hsl(var(--h) 46% 52%)}
 .srow .sa{font-size:11px;color:var(--faint);flex:none;font-variant-numeric:tabular-nums;padding-top:2px}.srow .sq{font-size:11px;color:var(--run);flex:none}
 .srow.on .ss,.srow.on .sa,.srow.on .sq{color:var(--on);opacity:.82}.srow.on .sg::before{filter:brightness(0) invert(1)}[data-theme=dark] .srow.on .sg::before{filter:brightness(0)}
 .ract{display:none;position:absolute;right:6px;top:50%;transform:translateY(-50%);gap:2px;background:var(--panel);color:var(--dim);border-radius:8px;box-shadow:var(--shadow);padding:2px}

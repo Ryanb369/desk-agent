@@ -135,6 +135,10 @@ added ones do the work you send them, or a kind you pin to them under Routing pr
 CLAUDE.md, skills, plugins and transcripts, so a chat can switch between them and keep its context. Switching between
 Claude and ChatGPT passes the recent conversation along. The weekly-limit settings under Budget follow the main Claude account.
 
+**Chat titles.** The cheapest model names each chat from its first message, in batches. The space menu (or Settings →
+Appearance → Chat list) adds a line under each title saying what the chat is working on; that costs one more small
+call when a turn starts and ends. A chat you rename keeps your name.
+
 **Models.** Desk asks Claude Code, Codex and API endpoints which models your account has (no tokens used), every
 six hours and when you press *Refresh models*, so new ones show up by themselves.
 
