@@ -1,4 +1,5 @@
 """Several Claude and ChatGPT accounts, and model lists that come from the executors themselves (fake CLIs)."""
+import asyncio
 import json
 import sys
 import time
@@ -211,3 +212,38 @@ def test_window_past_its_reset_starts_from_zero_and_unknown_resets_keep_the_day_
     plan_usage.record(ev(.59, now + 9999), now)
     assert abs(plan_usage.used_last_day(now) - .09) < 1e-9
     plan_usage.reset_for_tests()
+
+
+def test_usage_answers_with_known_readings_and_waits_only_for_new_accounts(monkeypatch):
+    asked = []
+
+    async def slow(binary, max_age=300, name="claude"):
+        asked.append(name)
+        await asyncio.sleep(.6)
+        plan_usage.record({"rate_limit_info": {"rateLimitType": "seven_day", "utilization": .3, "resetsAt": time.time() + 9999}}, name=name)
+
+    async def took(bins):
+        t0 = time.time()
+        await plan_usage.refresh_all(bins)
+        return time.time() - t0
+
+    async def go():
+        first = await took({"claude": "x", "codex": "x"})
+        again = await took({"claude": "x", "codex": "x"})
+        await asyncio.sleep(.8)  # the background readings finish
+        return first, again
+
+    plan_usage.reset_for_tests()
+    monkeypatch.setattr(plan_usage, "refresh", slow)
+    first, again = asyncio.run(go())
+    assert first >= .5 and again < .3 and sorted(asked) == ["claude", "claude", "codex", "codex"]
+    plan_usage.reset_for_tests()
+
+
+def test_a_message_with_files_runs_on_the_chosen_account(desk):
+    name, _ = add_claude(desk)
+    up = desk.post("/api/uploads?name=notes.txt", content=b"hello").json()
+    text = f"summarise this for me\n\nAttached files (open them with your file tools):\n- {up['path']}"
+    t = desk.post("/api/command", json={"text": text, "mode": "ask", "provider": name}).json()["task"]
+    t = wait(lambda: (x := desk.get(f"/api/tasks/{t['id']}").json())["status"] in ("completed", "failed") and x)
+    assert t["status"] == "completed" and t["provider"] == name and "work@x.io" in t["result"] and up["path"] in t["result"]
