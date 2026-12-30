@@ -235,8 +235,7 @@ class ClaudeCLI(Provider):
                     continue
                 t = ev.get("type")
                 if t == "rate_limit_event":
-                    if self.name == "claude":  # the plan guard and its charts follow the main account only
-                        plan_usage.record(ev)
+                    plan_usage.record(ev, name=self.name)  # the plan guard follows the main account only
                     continue
                 if t == "system" and ev.get("session_id"):
                     if progress and ev["session_id"] != res.session_id:
