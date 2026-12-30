@@ -19,8 +19,9 @@ class CodeIn(BaseModel):
     code: str
 
 
-class LabelIn(BaseModel):
-    label: str = ""
+class AccountIn(BaseModel):
+    label: str | None = None
+    color: str | None = None
 
 
 class TiersIn(BaseModel):
@@ -66,8 +67,12 @@ def setup(app, ctx) -> None:
         return {"ok": True}
 
     @app.patch("/api/ai-accounts/{name}")
-    async def rename(name: str, body: LabelIn) -> dict:
-        if not accounts.rename(name, body.label):
+    async def edit(name: str, body: AccountIn) -> dict:
+        try:
+            ok = (body.label is None or accounts.rename(name, body.label)) and (body.color is None or accounts.set_color(name, body.color))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if not ok:
             raise HTTPException(404, "no such account")
         return {"ok": True}
 

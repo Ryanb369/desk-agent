@@ -78,11 +78,11 @@ function spaceMenu(el){
     {label:"Add project…",run:()=>addProjectModal()},null,{label:(S.subtext?"✓ ":"")+"Show summary under chats",run:()=>setSubtext(!S.subtext)}].filter(x=>x||x===null));
 }
 
-/* the bar at the bottom: a slice per Claude and ChatGPT account, filled by how much of its week is used */
+/* the bar at the bottom: a slice per Claude and ChatGPT account, filled by its limit closest to full */
 function paintStatus(){
   const b=$("#statusBtn");if(!b)return;
   const A=accts(S.usage?.subscriptions),on=!!A.length,html=on?useBar(A):"";
-  for(const [sel,h] of [["#stBar",html],["#tabUse",html],["#useMenu",on?useRows(A):""]]){const el=$(sel);el.hidden=!on;if(el._h!==h){el._h=h;el.innerHTML=h}}
+  for(const [sel,h] of [["#stBar",html],["#tabUse",html],["#useMenu",on?useList(A):""]]){const el=$(sel);el.hidden=!on;if(el._h!==h){el._h=h;el.innerHTML=h}}
   $("#stLabel").hidden=$("#stVal").hidden=on;
   $("#stLabel").textContent=S.netDown?"Offline":"desk";$("#stVal").textContent=$("#conn").textContent;
 }
