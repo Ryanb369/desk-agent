@@ -176,7 +176,9 @@ button.ttl{border:0;background:none;padding:0;text-align:left;cursor:pointer}
 .prog{font:12px/1.5 var(--mono);color:var(--run);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .answer,.reply{display:flex;gap:8px;margin-top:10px}.answer input,.reply .f{flex:1;min-width:0}
 .set{padding:16px;margin-bottom:10px}.set h4{margin:0 0 2px;font-size:15px;font-weight:600}
-.models{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}.models input{width:100%}
+.models{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}.models input,.models select{width:100%}
+.aiacc h4{overflow-wrap:anywhere}.aimods{margin-top:8px}.aimods summary{cursor:pointer;font-size:13px;color:var(--dim)}.aimods .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.aiflow ol{margin:10px 0;padding-left:20px}.aiflow li{margin:10px 0}.aicode{font-size:20px;letter-spacing:.06em;user-select:all}
 .warnbox{border-color:color-mix(in srgb,var(--warn) 50%,var(--line));margin:0;overflow-wrap:anywhere}#pmiss{flex:1 0 100%;min-width:0}#pmiss:empty{display:none}
 .planbox{margin:12px 0 4px}.planrow{display:grid;grid-template-columns:110px 1fr 44px;gap:4px 10px;align-items:center;margin:6px 0}.planrow .hint{grid-column:1/-1}b.warn{color:var(--warn)}
 .cols{display:grid;grid-template-columns:minmax(0,1fr);gap:0}

@@ -37,6 +37,9 @@ DEFAULTS: dict[str, Any] = {
     },
     # OpenAI-compatible endpoints (OpenAI, Anthropic, Gemini, OpenRouter, Ollama...).
     "apis": [],
+    # Claude and ChatGPT logins beyond the CLIs' own (server/accounts.py): {id: "claude:ab12", type, label}
+    "ai_accounts": [],
+    "ai_labels": {},  # your names for the main logins
     # daily_usd caps real metered API spend; sub_daily_usd caps the list-price value of flat-rate
     # subscription usage (Claude plan, Codex…) per rolling 24 h, 0 = no cap. goal_usd is real money only.
     # weekly_usd / sub_weekly_usd: the same two caps over a rolling 7 days (0 = no cap).
@@ -124,7 +127,7 @@ def public() -> dict:
 def update(patch: dict[str, Any]) -> dict:
     data = _read()
     for key, value in (patch or {}).items():
-        if key in ("mail", "calendar", "ssh", "apis"):
+        if key in ("mail", "calendar", "ssh", "apis", "ai_accounts"):
             continue  # collections go through the add/update helpers
         if isinstance(value, dict) and isinstance(data.get(key), dict):
             data[key] = _merge(data[key], value)
