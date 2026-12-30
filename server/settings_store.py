@@ -46,6 +46,7 @@ DEFAULTS: dict[str, Any] = {
     # weekly_stop_pct: stop Claude once its weekly limit is this % used (0 = never); with readings, Claude ignores the $ plan caps
     # weekly_day_pct: the most of Claude's weekly plan limit runs may use in any 24 hours (0 = no limit)
     "budget": {"daily_usd": 25.0, "sub_daily_usd": 0.0, "weekly_usd": 0.0, "sub_weekly_usd": 0.0, "goal_usd": 5.0, "goal_max_tasks": 40, "weekly_day_pct": 20.0, "weekly_stop_pct": 90.0},
+    "previews": {"subtext": False},  # chat lists: a line under each title saying what it is working on
     "projects": [],
     "projects_root": "",  # empty: DESK_PROJECTS_ROOT, ~/Projects by default
     "worktrees": True,  # code work in a git project runs in a worktree per project task (.desk-worktrees/<task>)

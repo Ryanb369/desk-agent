@@ -159,7 +159,7 @@ function connect(){
   ws.onopen=()=>{$("#conn").textContent="live";netState(true);if(S.pageBuild)refreshExecs();ws._ping=setInterval(()=>ws.readyState===1&&ws.send("ping"),25000)};
   ws.onclose=e=>{clearInterval(ws._ping);$("#conn").textContent="reconnecting…";netState(e.code===4401);if(e.code===4401){showLogin(S.loginMode||"token");return}S.wsT=setTimeout(connect,1500)};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);if(m.read){S.seen=m.read.seen;S.seenBase=m.read.base}S.loaded=true;render()}
+    if(m.type==="snapshot"){S.tasks={};(m.tasks||[]).forEach(t=>S.tasks[t.id]=t);S.goals={};(m.goals||[]).forEach(g=>S.goals[g.id]=g);if(m.read){S.seen=m.read.seen;S.seenBase=m.read.base}S.loaded=true;render();hooks("snapshot")}
     else if(m.type==="task"){S.tasks[m.task.id]=m.task;if(!ACTIVE.includes(m.task.status))delete S.progress[m.task.id];schedule()}
     else if(m.type==="goal"){S.goals[m.goal.id]=m.goal;schedule()}
     else if(m.type==="deleted"){forget(m.ids)}
@@ -236,13 +236,18 @@ const watching=()=>document.visibilityState==="visible"&&document.hasFocus();
 function markSeen(x){if(!watching())return;S.opened[x.id]=Date.now()/1000;
   if(x.at>seenAt(x.id)){S.seen[x.id]=x.at;post("/api/seen",{id:x.id,at:x.at}).catch(()=>{})}}
 ["focus","visibilitychange"].forEach(e=>addEventListener(e,()=>{if(S.view==="session"&&watching())schedule()}));
+/* S.previews: written titles and lines per chat; one only counts while the chat still has the title it was made from */
+S.previews={};S.subtext=false;
+const nice=r=>{const p=S.previews[r.id];return p?.title&&p.auto===r.title?p.title:""};
+/* the line under a title: what it asks you, else the written summary for this turn, else the raw status */
+const subLine=(x,raw)=>{const p=S.previews[x.id];return x.attn?raw:!S.subtext?"":!x.failed&&!x.g&&p?.now&&p.key?.startsWith(x.last.id+":")&&x.last.status!=="cancelled"?p.now:raw};
 function sInfo(r,L){
   const g=r.objective!==undefined,last=L?L[L.length-1]:r;
   const attn=g?["blocked","paused"].includes(r.status):last.status==="waiting_for_human";
   const busy=g?r.status==="active":L.some(t=>["queued","running"].includes(t.status));
   const failed=g?r.status==="failed":last.status==="failed";
   const at=Math.max(...(L||[r]).map(t=>t.updated_at||0));
-  return {id:r.id,r,g,turns:L||[],last,title:(r.title||r.objective||r.goal||"Untitled").replace(/^↳\s*/,""),proj:projOf(g?r.workspace:r.cwd),attn,busy,failed,at,arch:isArch(r),
+  return {id:r.id,r,g,turns:L||[],last,title:nice(r)||(r.title||r.objective||r.goal||"Untitled").replace(/^↳\s*/,""),full:r.objective||r.goal||"",proj:projOf(g?r.workspace:r.cwd),attn,busy,failed,at,arch:isArch(r),
     q:((r.meta||{}).queue||[]).length,unread:!busy&&!attn&&at>seenAt(r.id)&&!(S.view==="session"&&S.sess===r.id)};
 }
 function sessionList(){
@@ -345,7 +350,7 @@ async function loadGoalEv(id){
 
 
 const trow=x=>{const L=x.last,sub=x.g?(x.attn&&x.r.question?x.r.question:(x.r.meta||{}).last_thought||x.r.objective):x.attn?L.question:["failed","cancelled"].includes(L.status)?L.summary||L.status:L.summary||(x.busy?S.progress[L.id]||"Working…":"");
-  return `<button class="trow ${x.attn?"attn":""}" data-sess="${x.id}"><span class="${sglyph(x)}" style="margin-top:3px"></span><span class="tb"><span class="tt">${esc(x.title)}</span><span class="ts">${esc((sub||"").replace(/\s+/g," ").slice(0,140))||"&nbsp;"}</span></span>
+  return `<button class="trow ${x.attn?"attn":""}" data-sess="${x.id}"><span class="${sglyph(x)}" style="margin-top:3px"></span><span class="tb"><span class="tt">${esc(x.title)}</span>${(s=>s?`<span class="ts">${esc(s)}</span>`:"")(subLine(x,sub||"").replace(/\s+/g," ").slice(0,140))}</span>
   <span class="tm"><span class="pill ${x.attn?"waiting_for_human":x.busy?"running":x.failed?"failed":"completed"}">${sstate(x)}</span><span>${x.g?"Autopilot":`${x.turns.length} turn${x.turns.length===1?"":"s"}`} · ${ago(x.at)}</span></span></button>`};
 
 
@@ -877,7 +882,7 @@ function homeNeeds(){
   return attnT.length||attnG.length?`<h2>Needs you <span class="n">${attnT.length+attnG.length}</span></h2><div class="needs">${attnG.map(g=>goalCard(g,{answer:true})).join("")}${attnT.map(t=>taskCard(t,{answer:true})).join("")}</div>`:"";
 }
 const bcard=x=>`<button class="bcard ${x.attn?"attn":""}" data-sess="${x.id}"><div class="bs"><span class="${sglyph(x)}"></span>${esc(pname(x.proj))}${(x.last.meta||{}).worktree?` · ⎇ ${esc((x.last.meta||{}).worktree.branch.replace(/^desk\//,""))}`:""}</div>
-  <div class="bn">${esc(x.title)}</div><div class="bl">${esc((x.g?(x.attn?x.r.question:(x.r.meta||{}).last_thought):x.attn?x.last.question:x.busy?S.progress[x.last.id]||"Working…":x.last.summary)||"")}</div>
+  <div class="bn">${esc(x.title)}</div><div class="bl">${esc(subLine(x,(x.g?(x.attn?x.r.question:(x.r.meta||{}).last_thought):x.attn?x.last.question:x.busy?S.progress[x.last.id]||"Working…":x.last.summary)||""))}</div>
   <div class="bm"><span>${x.g?"◎ Autopilot":`${x.turns.length} turn${x.turns.length===1?"":"s"}`}</span><span>${ago(x.at)}</span></div></button>`;
 function boardHtml(){
   const all=sessionList().filter(x=>!x.arch).sort(sOrder),week=Date.now()/1000-7*86400,MAX=12;
@@ -1335,7 +1340,7 @@ function askSure(title,body,ok){return new Promise(res=>{
   showModal(`<h3>${esc(title)}</h3><p class="hint" style="margin:0">${esc(body)}</p><div class="mfoot"><button class="btn" id="asNo">Cancel</button><button class="btn danger" id="asOk">${esc(ok)}</button></div>`);
   S.onDismiss=()=>res(false);$("#asNo").onclick=closeModal;$("#asOk").onclick=()=>{res(true);closeModal()};$("#asOk").focus()})}
 const copyText=s=>navigator.clipboard.writeText(s).then(()=>toast("Copied"),()=>toast("Couldn't copy"));
-const thTitle=r=>r.title||r.objective||r.goal;
+const thTitle=r=>nice(r)||r.title||r.objective||r.goal;
 function forget(ids){
   if(S.view==="session"&&ids.includes(S.sess))setView("home");
   ids.forEach(id=>{delete S.tasks[id];delete S.goals[id]});if(S.drawer&&ids.includes(S.drawer.id))closeDrawer();schedule();

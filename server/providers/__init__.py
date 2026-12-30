@@ -99,7 +99,7 @@ def billing(name: str) -> str:
 
 # Executors that hit a usage or rate limit sit out for a while; routing falls through to the next one.
 _cooldown: dict[str, float] = {}
-LIMIT_RE = re.compile(r"usage limit|rate.?limit|limit reached|hit your limit|too many requests|\b429\b|quota|overloaded|credit balance", re.I)
+LIMIT_RE = re.compile(r"usage limit|rate.?limit|limit reached|hit your (?:[\w-]+ )?limit|too many requests|\b429\b|quota|overloaded|credit balance", re.I)
 
 
 def cool_down(name: str, error: str, default_secs: int = 1800) -> float:

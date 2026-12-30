@@ -323,6 +323,25 @@ def test_project_segments_swipe_and_file_viewer(phone):
     assert phone.js("S.ptab") == "files"
 
 
+def test_chat_list_titles_and_the_line_under_them(phone):
+    phone.js("setView('sessions')")
+    assert not phone.p.locator("#sessPage .srow .ss").count()  # titles only, unless you turn the line on
+    phone.js("""(()=>{const x=sessionList().find(x=>/retries/.test(x.title));window.X=x.id;S.previews[x.id]={title:'Payment webhook retries',auto:x.r.title,now:'Added retries with backoff',key:x.last.id+':end'};render()})()""")
+    row = "#sessPage [data-sess='" + phone.js("X") + "']"
+    assert phone.p.inner_text(row + " .sn") == "Payment webhook retries"
+    phone.p.tap(".phead2 [data-spacemenu]")
+    phone.shot("space-menu")
+    phone.p.tap("#ctx button:has-text('Show summary under chats')")
+    phone.until("S.subtext&&$('#sessPage .srow .ss')")
+    phone.js("(S.previews[X]={title:'Payment webhook retries',auto:S.tasks[X].title,now:'Added retries with backoff',key:sess(X).last.id+':end'},render())")
+    assert "Added retries with backoff" in phone.p.inner_text(row + " .ss")
+    phone.shot("chat-lines")
+    phone.js("S.tasks[X].title='My own name',render()")
+    assert phone.p.inner_text(row + " .sn") == "My own name"
+    phone.js("S.tasks[X].title='Add retries to the payment webhook',setSubtext(false)")
+    phone.until("!S.subtext&&!$('#sessPage .srow .ss')")
+
+
 def test_composer_unfolds_and_starts_a_session(phone):
     phone.js("setView('home')")
     assert not phone.p.is_visible("#cAcct")
