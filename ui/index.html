@@ -550,20 +550,31 @@ const TIERS3=["fast","standard","deep"];
 /* an older saved "claude|deep" is the model behind that tier */
 function normAgent(a){const [p,t]=(a||"").split("|"),e=execOf(p),m=e&&TIERS3.includes(t)&&(e.models||{})[t];return m&&e.catalog?.models.some(x=>x.id===m)?`${p}|m:${m}`:a||""}
 const agentBody=a=>{const i=(a||"").indexOf("|"),p=i<0?a||"":a.slice(0,i),t=i<0?"":a.slice(i+1);return t.startsWith("m:")?{provider:p,tier:"auto",model:t.slice(2)}:{provider:p,tier:t||"auto",model:""}};
-function agentOpts(sel){sel=normAgent(sel);const on=S.execs.filter(e=>e.available&&e.enabled!==false),E=[...new Set(on.map(e=>e.family))].flatMap(f=>on.filter(e=>e.family===f)),fams=E.map(e=>e.family);let hit=!sel;
-  const opt=(v,l,t="")=>{if(v===sel)hit=true;return `<option value="${esc(v)}" ${v===sel?"selected":""} title="${esc(t)}">${esc(l)}</option>`};
-  const groups=E.map(e=>{const many=fams.filter(f=>f===e.family).length>1,who=many?e.nick||(e.catalog?.email||"").split("@")[0]:"",tail=who?` · ${who}`:"";
-    const list=(e.catalog?.models||[]).length?e.catalog.models.map(m=>opt(`${e.name}|m:${m.id}`,m.label+tail,m.desc))
-      :TIERS3.filter(t=>(e.models||{})[t]||e.name==="mock").map(t=>opt(`${e.name}|${t}`,`${e.label} · ${(e.models||{})[t]||t}`));
-    return list.length?`<optgroup label="${esc(e.title||e.label)}">${list.join("")}</optgroup>`:""}).join("");
-  const auto=opt("","Auto model"),b=agentBody(sel);
-  return auto+(hit?"":opt(sel,[provName(b.provider),b.model||b.tier].filter(Boolean).join(" · ")))+groups}
+const option=(v,sel,l,t="")=>`<option value="${esc(v)}" ${v===sel?"selected":""} title="${esc(t)}">${esc(l)}</option>`;
+/* the first menu: which account (or other executor) does the work */
+function acctOpts(sel){const cur=agentBody(sel).provider,on=S.execs.filter(e=>e.available&&e.enabled!==false),kin=e=>on.filter(x=>x.family===e.family);
+  const E=[...new Set(on.map(e=>e.family))].flatMap(f=>on.filter(e=>e.family===f));
+  const label=e=>{const kind={claude:"Claude",codex:"ChatGPT"}[e.family];if(!kind)return e.label;if(kin(e).length<2)return kind;
+    const mail=e.catalog?.email||"",short=mail.split("@")[0],same=kin(e).filter(x=>(x.catalog?.email||"").split("@")[0]===short).length>1;
+    return `${kind} · ${e.nick||(same?mail:short)||"main"}`};
+  return option("",cur,"Auto","Desk picks the account and model")+E.map(e=>option(e.name,cur,label(e),e.catalog?.email||e.detail)).join("")
+    +(cur&&!E.some(e=>e.name===cur)?option(cur,cur,provName(cur)):"")}
+/* the second: that account's models */
+function modelsOf(p){const e=execOf(p),L=e?.catalog?.models||[];
+  return L.length?L.map(m=>[`${p}|m:${m.id}`,m.label,m.desc]):TIERS3.filter(t=>(e?.models||{})[t]||p==="mock").map(t=>[`${p}|${t}`,(e?.models||{})[t]||t,""])}
+function agentOpts(sel){sel=normAgent(sel);const b=agentBody(sel);if(!b.provider)return"";const L=modelsOf(b.provider);
+  return (L.some(x=>x[0]===sel)?"":option(sel,sel,b.model||(b.tier==="auto"?"Default model":b.tier)))+L.map(([v,l,d])=>option(v,sel,l,d)).join("")}
+/* changing account keeps the model if the new one has it, else takes that account's standard model */
+function agentFor(p,was){if(!p)return"";const L=modelsOf(p).map(x=>x[0]),m=agentBody(normAgent(was)).model;
+  return [`${p}|m:${m}`,normAgent(`${p}|standard`)].find(v=>L.includes(v))||L[0]||`${p}|standard`}
 function ctlRow(o,isNew){return `${isNew?`<select class="ctl" id="cProj" title="Project (folder) this session works in">${spaceOpts(o.proj)}</select>`:""}
-  <select class="ctl" id="cAgent" title="Executor and model (/model)">${agentOpts(o.agent)}</select>
+  <select class="ctl" id="cAcct" title="Account that does the work" aria-label="Account">${acctOpts(o.agent)}</select>
+  <select class="ctl" id="cAgent" title="Model (/model)" aria-label="Model" ${o.agent?"":"hidden"}>${agentOpts(o.agent)}</select>
   <select class="ctl ${o.access}" id="cAcc" title="What the agent may do (/plan /edit /full)">${ACC.map(([v,l,d])=>`<option value="${v}" ${v===o.access?"selected":""} title="${esc(d)}">${l}</option>`).join("")}</select>
   ${hookHtml("ctl",o,isNew)}${isNew?`<button type="button" class="tog ${o.auto?"on":""}" id="cAuto" title="Autopilot: a director plans, runs agents in parallel and keeps going until it's done, within a budget">◎ Autopilot</button>`:""}`}
 function wireCtl(){const o=curOpt(),k=optKey(),save=()=>{if(k==="new")saveNewOpt(o)};
   if($("#cProj"))$("#cProj").onchange=e=>o.proj=e.target.value;
+  if($("#cAcct"))$("#cAcct").onchange=e=>{o.agent=agentFor(e.target.value,o.agent);save();const c=$("#cAgent");c.innerHTML=agentOpts(o.agent);c.hidden=!o.agent};
   if($("#cAgent"))$("#cAgent").onchange=e=>{o.agent=e.target.value;save()};
   if($("#cAcc"))$("#cAcc").onchange=e=>{o.access=e.target.value;e.target.className="ctl "+o.access;save()};
   if($("#cAuto"))$("#cAuto").onclick=e=>{o.auto=!o.auto;e.currentTarget.classList.toggle("on",o.auto)}}
@@ -592,7 +603,7 @@ async function sendNew(tid){
 
 /* ---------- slash commands ---------- */
 const SLASH=[["plan","Plan access: read-only, proposes a plan to approve"],["edit","Edit access: edits files, core tools"],["full","Full access: every tool"],
-  ["model","Pick the executor and model"],["autopilot","Hand a goal to a director that keeps going until it's done"],["fork","Fork this session into a new one"],
+  ["model","Pick the model (or the account, on Auto)"],["autopilot","Hand a goal to a director that keeps going until it's done"],["fork","Fork this session into a new one"],
   ["stop","Stop the running turn"],["retry","Retry the last turn"],["rename","Rename this session"],["archive","Archive this session"],["new","Start a new session"],["help","Keyboard shortcuts"]];
 function wireSlash(c,onSend){const box=$("#slash");let sel=0,L=[];
   const paint=()=>{const v=c.value;if(!/^\/\S*$/.test(v)){box.classList.remove("on");L=[];return}
@@ -610,7 +621,7 @@ async function runSlash(text,c){
   const clear=()=>{c.value=arg;c.style.height="auto";c.dispatchEvent(new Event("input"))};
   switch(cmd){
     case"plan":case"edit":case"full":setAccess(cmd);if(!arg){c.value="";return true}c.value=arg;return false;
-    case"model":c.value="";$("#cAgent")?.focus();try{$("#cAgent")?.showPicker()}catch{}return true;
+    case"model":c.value="";const m=$("#cAgent")?.hidden?$("#cAcct"):$("#cAgent");m?.focus();try{m?.showPicker()}catch{}return true;
     case"autopilot":if(!arg){c.value="";const t=$("#cAuto");if(t){t.click();toast(curOpt().auto?"Autopilot on":"Autopilot off")}else toast("Type /autopilot <goal>");return true}
       try{const r=await post("/api/command",{text:arg,mode:"goal",cwd:x?(x.g?x.r.workspace:x.last.cwd):(curOpt().proj==="auto"?"":curOpt().proj),route:!x&&curOpt().proj==="auto"});c.value="";S.goals[r.goal.id]=r.goal;setView("session",r.goal.id)}catch(e){toast(e.message)}return true;
     case"fork":if(!x||x.g)return toast("Open a session to fork it"),true;c.value="";await forkTurn(x.last.id,arg);return true;

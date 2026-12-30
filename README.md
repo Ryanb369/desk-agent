@@ -129,8 +129,8 @@ status and has a **Test** button for each.
 | Browser | `playwright install chromium` (done by the installer) | your saved logins in `browser_profile/` | web tasks |
 
 **Several accounts.** Settings → AI accounts signs in to any number of Claude and ChatGPT accounts, from your phone
-too: open the link, approve, done. Each account keeps its own login in `data/accounts/`, and its models appear in
-the model menu under its name. *Auto* only uses the main accounts (the ones `claude` and `codex` use in a terminal);
+too: open the link, approve, done. Each account keeps its own login in `data/accounts/`, and the message
+box has two menus: the account, then its models. *Auto* only uses the main accounts (the ones `claude` and `codex` use in a terminal);
 added ones do the work you send them, or a kind you pin to them under Routing preference. Claude accounts share your
 CLAUDE.md, skills, plugins and transcripts, so a chat can switch between them and keep its context. Switching between
 Claude and ChatGPT passes the recent conversation along. The weekly-limit settings under Budget follow the main Claude account.
