@@ -31,8 +31,9 @@
     <div class="nfilter"><div class="seg" id="sfilt"><button data-sf="all">All</button><button data-sf="active">Active</button></div></div>
     <div id="sessNav"></div>
     <div class="spaces" id="spaces" role="group" aria-label="Spaces"></div>
-    <button class="status" id="statusBtn" aria-haspopup="true" aria-expanded="false" title="Usage, tools and settings"><span id="stLabel">desk</span><span class="meter" id="stMeter" hidden><i></i></span><b id="stVal"></b></button>
+    <button class="status" id="statusBtn" aria-haspopup="true" aria-expanded="false" title="Usage, tools and settings"><span id="stLabel">desk</span><span id="stBar" hidden></span><b id="stVal"></b></button>
     <div class="statusmenu" id="statusMenu" hidden>
+      <button class="urows" id="useMenu" data-view="usage" title="Open usage" hidden></button>
       <div class="execs" id="execs"></div>
       <div id="spend">—</div><button class="btn sm primary" id="updPill" hidden>Update available</button>
       <div class="smenu"><button class="nav-item" data-view="usage"><svg class="ico" aria-hidden="true"><use href="#i-chart"/></svg>Usage</button><button class="nav-item" data-view="tasks"><svg class="ico" aria-hidden="true"><use href="#i-runs"/></svg>Agent runs</button><button class="nav-item" data-view="agents"><svg class="ico" aria-hidden="true"><use href="#i-agent"/></svg>Agents</button><button class="nav-item" data-view="schedules"><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg>Schedules</button><button class="nav-item" data-view="vault"><svg class="ico" aria-hidden="true"><use href="#i-vault"/></svg>Logins</button><button class="nav-item" data-view="recordings"><svg class="ico" aria-hidden="true"><use href="#i-rec"/></svg>Recordings</button><button class="nav-item" data-view="settings"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg>Settings</button></div>
@@ -48,7 +49,7 @@
     <div class="ptr" id="ptr" aria-hidden="true"><svg class="lamp" viewBox="0 0 24 24" aria-hidden="true"><path class="gl" d="M5.5 11h13L22 20H2z"/><path class="st" d="M12 11v9M7 20h10"/><path class="sh" d="M3.5 11.5a8.5 8 0 0 1 17 0 1 1 0 0 1-1 .9h-15a1 1 0 0 1-1-.9z"/></svg></div>
     <main id="main" tabindex="-1"><div class="page" id="page"></div></main>
     <div class="footbar" id="footbar" hidden><button class="tolatest" id="toLatest" hidden aria-label="Jump to latest">↓</button><div class="dock-in" id="dock"></div></div>
-    <div class="tabbar" id="tabbar" role="navigation" aria-label="Spaces"><div class="spaces" id="tabSpaces"></div><button class="tab new" id="tabNew" aria-label="New session"><span class="pl"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></span></button></div>
+    <div class="tabbar" id="tabbar" role="navigation" aria-label="Spaces"><button class="tabuse" id="tabUse" data-view="usage" aria-label="Usage of every account" hidden></button><div class="spaces" id="tabSpaces"></div><button class="tab new" id="tabNew" aria-label="New session"><span class="pl"><svg class="ico" aria-hidden="true"><use href="#i-compose"/></svg></span></button></div>
   </div>
   <aside class="artpane" id="artpane" aria-label="Workbench"></aside>
 </div>
@@ -418,36 +419,41 @@ function missBanner(p){const box=$("#pmiss");if(!box||S.proj!==p)return;const c=
     el.innerHTML=hits.slice(0,4).map(i=>`<button class="chip" data-rescue="${esc(i.id)}">Recover ${esc(scratchLabel(i))}</button>`).join("");
     el.querySelectorAll("[data-rescue]").forEach(b=>b.onclick=()=>adopt(`/api/scratch/${b.dataset.rescue}/keep`,{name:pname(p),replace:p},"Recovered into "))}).catch(()=>{});
 }
-// Claude's plan limits as Claude Code reported them: weekly and 5-hour use, today's share, and any hold.
+// Plan limits of every Claude and ChatGPT account, as their CLIs reported them. Each account keeps one colour everywhere.
 const pctOf=x=>x==null?"–":`${Math.round(x*100)}%`;
+const resetIn=t=>{const s=t-Date.now()/1000;if(s<=0)return"now";const h=s/3600;return h>=48?`${Math.round(h/24)} d`:h>=1?`${Math.floor(h)} h ${Math.floor(s%3600/60)} m`:`${Math.max(1,Math.round(s/60))} m`};
+const usagePct=w=>w&&w.utilization!=null?Math.min(100,w.utilization*100):null;
+function accts(list){
+  const A=(list||[]).filter(s=>s.reports);
+  return A.map((s,i)=>{const W=s.windows||{},type=s.family==="codex"?"ChatGPT":"Claude",twins=A.filter(x=>x.family===s.family).length>1,
+      long=W.seven_day||Object.entries(W).filter(([k])=>k!=="five_hour").map(([,w])=>w)[0]||null,
+      full=Object.values(W).filter(w=>w.status==="rejected"||w.utilization>=1).sort((a,b)=>(b.resets_at||0)-(a.resets_at||0))[0]||null;
+    return {...s,color:i<8?`var(--u${i+1})`:"var(--faint)",type,short:s.nick||(twins&&s.email?s.email.split("@")[0]:type),
+      who:s.nick||s.email||"",long,five:W.five_hour||null,pct:usagePct(long),full}})}
+const acctTip=a=>[a.type+(a.who?" · "+a.who:""),...Object.values(a.windows||{}).map(w=>`${w.label}: ${pctOf(w.utilization)} used${w.resets_at?`, resets in ${resetIn(w.resets_at)}`:""}`)].join("\n");
+// the bar: an equal slice per account, filled by how much of its week is used
+const useBar=A=>`<span class="ubar${A.length>4?" many":""}">${A.map(a=>`<span class="uslice" style="--c:${a.color}" title="${esc(acctTip(a))}"><span class="utrack"><i style="width:${a.pct||0}%"></i></span>
+  <span class="utxt"><span>${esc(a.short)}</span>${a.full?`<b class="warn">${a.full===a.five?"5h full":"Full"}</b>`:`<b>${a.pct==null?"–":Math.round(a.pct)+"%"}</b>`}</span></span>`).join("")}</span>`;
+const useRows=A=>A.map(a=>`<div class="urow" style="--c:${a.color}"><div class="uhead"><i class="udot"></i><b>${a.type}</b><span class="uwho">${esc(a.who)}</span>${a.full?`<b class="warn">${a.full===a.five?"5h full":"Full"}</b>`:""}</div>
+  ${Object.values(a.windows||{}).sort((x,y)=>(y===a.long)-(x===a.long)).map(w=>`<div class="uwin"><span>${esc(w.label)}</span><span class="utrack"><i style="width:${usagePct(w)||0}%"></i></span><b>${pctOf(w.utilization)}</b><span class="hint">${w.resets_at?`resets in ${resetIn(w.resets_at)}`:""}${w.utilization_at&&Date.now()/1000-w.utilization_at>1800?` · read ${ago(w.utilization_at)}`:""}</span></div>`).join("")||`<p class="hint" style="margin:2px 0">No reading yet. Desk asks each account every few minutes.</p>`}</div>`).join("");
 function planHtml(u){
-  const W=u.windows||{},ws=Object.entries(W);
-  if(!ws.length)return `<p class="hint" style="margin:0">Claude Code hasn't reported plan limits yet. They arrive with Claude runs; until then the daily share can't be checked, and only the plan cap above applies.</p>`;
-  const row=([k,w])=>`<div class="planrow"><span>${esc(w.label)}</span><div class="bar"><i style="width:${Math.min(100,(w.utilization||0)*100)}%"></i></div>
-    <b>${pctOf(w.utilization)}</b><span class="hint">${w.status==="rejected"?"used up · ":w.status==="allowed_warning"?"near the limit · ":""}${w.resets_at?"resets "+new Date(w.resets_at*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"}):""}${w.utilization_at?` · read ${ago(w.utilization_at)}`:""}</span></div>`;
-  const day=u.used_last_day==null?`Today's share of the week: not known yet (needs two weekly readings).`
-    :`Last 24 h used <b>${pctOf(u.used_last_day)}</b> of the weekly limit${u.day_limit?` · your cap ${pctOf(u.day_limit)}`:""}.`;
-  return ws.map(row).join("")+`<p class="hint" style="margin:6px 0 0">${day}${u.blocked?` <b class="warn">Claude is held back: ${esc(u.why)}, until ${new Date(u.until*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})}.</b>`:""}</p>`}
+  const A=accts(u.accounts);
+  const day=u.used_last_day==null?`Main Claude account, share of the week used in the last 24 h: not known yet (needs two weekly readings).`
+    :`The main Claude account used <b>${pctOf(u.used_last_day)}</b> of its week in the last 24 h${u.day_limit?` · your cap ${pctOf(u.day_limit)}`:""}. The caps above apply to that account.`;
+  return (useRows(A)||`<p class="hint" style="margin:0">No Claude or ChatGPT plan is signed in.</p>`)+(A.some(a=>a.name==="claude")?`<p class="hint" style="margin:6px 0 0">${day}${u.blocked?` <b class="warn">It is held back: ${esc(u.why)}, until ${new Date(u.until*1000).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit"})}.</b>`:""}</p>`:"")}
 async function loadPlan(){const box=$("#planBox");if(!box)return;try{box.innerHTML=planHtml(await api("/api/plan-usage"))}catch{}}
 // ---- usage: slim top bar (desktop) and dashboard charts, plain SVG ----
-const resetIn=t=>{const s=t-Date.now()/1000;if(s<=0)return"now";const h=s/3600;return h>=48?`${Math.round(h/24)} d`:h>=1?`${Math.floor(h)} h ${Math.round(s%3600/60)} m`:`${Math.max(1,Math.round(s/60))} m`};
 const dayName=d=>new Date(d+"T12:00").toLocaleDateString([],{weekday:"short"});
-const usagePct=w=>w&&w.utilization!=null?Math.min(100,w.utilization*100):null;
 function spark(vals,w=64,h=16){const m=Math.max(...vals,.01),n=vals.length,pts=vals.map((v,i)=>`${(1+i*(w-2)/(n-1||1)).toFixed(1)},${(h-2-v/m*(h-4)).toFixed(1)}`).join(" ");
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/></svg>`}
 function gbarHtml(u){
-  const W=u.plan?.windows||{},B=u.budget||{},sp=u.spent||{},sw=u.spent_week||{},
+  const B=u.budget||{},sp=u.spent||{},sw=u.spent_week||{},
     run=tasks().filter(t=>["running","queued"].includes(t.status)).length,
     needs=tasks().filter(t=>t.status==="waiting_for_human").length+goals().filter(g=>["blocked","paused"].includes(g.status)).length,
-    bar=(label,pct,txt,tip)=>`<span class="g" title="${esc(tip)}">${label}<span class="mini"><i style="width:${Math.min(100,pct)}%;${pct>=80?"background:var(--warn)":""}"></i></span><b>${txt}</b></span>`,
+    bar=(label,pct,txt,tip,color)=>`<span class="g" title="${esc(tip)}">${label}<span class="mini"><i style="width:${Math.min(100,pct)}%;${color?`background:${color}`:pct>=80?"background:var(--warn)":""}"></i></span><b>${txt}</b></span>`,
     cap=(label,used,limit,what)=>limit>0?bar(label,used/limit*100,`${money(used)} / ${money(limit)}`,`${what}: ≈${money(used)} used of your ${money(limit)} cap, ${money(Math.max(0,limit-used))} left`)
       :`<span class="g" title="${esc(what)}: no cap set (Settings → Budget)">${label} <b>≈${money(used)}</b></span>`,
-    subs=(u.subscriptions||[]).map(s=>{
-      const w=s.name==="claude"?W.seven_day:null,f=s.name==="claude"?W.five_hour:null,wp=usagePct(w),fp=usagePct(f),
-        tip=[s.label,`Last 24 h: ≈${money(s.day.usd)} (${s.day.tasks} tasks)`,
-          wp!=null?`Weekly remaining: ${Math.round(100-wp)}%${w.resets_at?` · resets in ${resetIn(w.resets_at)}`:""}`:`Weekly remaining: not reported by ${s.label} (≈${money(s.week.usd)} used in 7 days)`,
-          fp!=null?`5-hour window: ${Math.round(fp)}% used${f.resets_at?` · resets in ${resetIn(f.resets_at)}`:""}`:""].filter(Boolean).join("\n");
-      return wp!=null?bar(esc(s.label),wp,`${Math.round(wp)}%`,tip):`<span class="g" title="${esc(tip)}">${esc(s.label)} <b>≈${money(s.day.usd)}</b><small style="color:var(--faint)">24h</small></span>`}).join("");
+    subs=accts(u.subscriptions).map(a=>bar(esc(a.short),a.pct||0,a.pct==null?"–":Math.round(a.pct)+"%",acctTip(a),a.color)).join("");
   return [
     cap("Desk week",sw.subscription||0,+B.sub_weekly_usd||0,"Desk weekly cap on flat-rate plans (list-price value)"),
     cap("Desk day",sp.subscription||0,+B.sub_daily_usd||0,"Desk daily cap on flat-rate plans (list-price value)"),
@@ -459,15 +465,14 @@ function gbarHtml(u){
     run?`<span class="g"><span class="dot run"></span><b>${run}</b> running</span>`:"",
     needs?`<span class="g warn"><b>${needs}</b> need you</span>`:""].join("")}
 function usageHtml(u){
-  const W=u.plan?.windows||{},wk=W.seven_day,fh=W.five_hour,cap=+(u.budget?.sub_daily_usd)||0,wp=usagePct(wk),fp=usagePct(fh),D=u.daily,n=D.length;
-  const R=44,C=2*Math.PI*R,ring=`<svg viewBox="0 0 110 110" width="116" height="116"><circle cx="55" cy="55" r="${R}" fill="none" stroke="var(--panel2)" stroke-width="10"/>${wp==null?"":`<circle cx="55" cy="55" r="${R}" fill="none" stroke="${wp>=80?"var(--warn)":"var(--accent)"}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(C*wp/100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 55 55)"/>`}<text x="55" y="62" text-anchor="middle" font-size="22" font-weight="600" fill="var(--fg)">${wp==null?"–":Math.round(wp)+"%"}</text></svg>`;
-  const plan=`<div class="ucard"><h4>Claude plan · this week</h4><div class="ugauge">${ring}<div class="ulines">
-    ${wp!=null?`<div><b>${Math.round(100-wp)}%</b> left${wk.resets_at?` · resets in ${resetIn(wk.resets_at)}`:""}</div>`:`<div>Claude Code hasn't reported weekly use yet.</div><div class="hint">It arrives with Claude runs. Until then the charts show list-price value.</div>`}
-    ${fp!=null?`<div>5-hour window: <b>${Math.round(fp)}%</b>${fh.resets_at?` · resets in ${resetIn(fh.resets_at)}`:""}</div>`:""}
-    <div>Last 7 days: <b>≈${money(u.week.sub)}</b> plan value${u.week.api?` · ${money(u.week.api)} API`:""} · ${u.week.tasks} tasks</div>
+  const A=accts(u.subscriptions),others=(u.subscriptions||[]).filter(s=>!s.reports),cap=+(u.budget?.sub_daily_usd)||0,D=u.daily,n=D.length;
+  const spent=s=>`≈${money(s.week.usd)} in 7 days · ${s.week.tasks} tasks`;
+  const plan=`<div class="ucard uwide"><h4>Plans · all accounts</h4>${A.length?useBar(A):""}<div class="ugrid">${A.map(a=>`<div>${useRows([a])}<div class="hint uspent">${a.plan?esc(a.plan)+" · ":""}Desk ran ${spent(a)}</div></div>`).join("")}${others.map(s=>`<div class="urow"><div class="uhead"><b>${esc(s.label)}</b></div><div class="hint">Doesn't report its limits. Desk ran ${spent(s)}</div></div>`).join("")}</div>
+    ${A.length||others.length?"":`<p class="hint">No plan is signed in. Add one in Settings → AI accounts.</p>`}
+    <div class="ulines"><div>Last 7 days: <b>≈${money(u.week.sub)}</b> plan value${u.week.api?` · ${money(u.week.api)} API`:""} · ${u.week.tasks} tasks</div>
     <div>Desk caps: day <b>≈${money((u.spent||{}).subscription)}</b>${+u.budget?.sub_daily_usd?` / ${money(u.budget.sub_daily_usd)}`:" (no cap)"} · week <b>≈${money((u.spent_week||{}).subscription)}</b>${+u.budget?.sub_weekly_usd?` / ${money(u.budget.sub_weekly_usd)}`:" (no cap)"}</div>
-    ${u.plan?.used_last_day!=null?`<div>Last 24 h used <b>${pctOf(u.plan.used_last_day)}</b> of the week${u.plan.day_limit?` (cap ${pctOf(u.plan.day_limit)})`:""}</div>`:""}
-    ${u.plan?.blocked?`<div class="warn"><b>Held back:</b> ${esc(u.plan.why)}</div>`:""}</div></div></div>`;
+    ${u.plan?.used_last_day!=null?`<div>Main Claude account: <b>${pctOf(u.plan.used_last_day)}</b> of its week in the last 24 h${u.plan.day_limit?` (cap ${pctOf(u.plan.day_limit)})`:""}</div>`:""}
+    ${u.plan?.blocked?`<div class="warn"><b>Main Claude account held back:</b> ${esc(u.plan.why)}</div>`:""}</div></div>`;
   const Wd=560,H=150,pad=22,mx=Math.max(...D.map(d=>d.sub+d.api),cap||0,.01)*1.12,bw=Wd/n,hh=v=>v/mx*(H-pad-6),yy=v=>H-pad-hh(v);
   const bars=D.map((d,i)=>{const x=i*bw+bw*.18,w=bw*.64,hs=hh(d.sub),ha=hh(d.api),tip=`${dayName(d.day)} ${d.day.slice(5)}: ≈${money(d.sub)} plan${d.api?` · ${money(d.api)} API`:""} · ${d.tasks} tasks`;
     return `<g><title>${esc(tip)}</title><rect x="${x}" y="${H-pad-hs}" width="${w}" height="${hs}" rx="2" fill="var(--accent)"/><rect x="${x}" y="${H-pad-hs-ha}" width="${w}" height="${ha}" rx="2" fill="var(--s2)"/>
@@ -476,12 +481,12 @@ function usageHtml(u){
   const daily=`<div class="ucard"><h4>Daily spend · ${n} days <span class="legend"><i style="background:var(--accent)"></i>plan value <i style="background:var(--s2)"></i>API</span></h4><svg viewBox="0 0 ${Wd} ${H}" width="100%" class="uchart">${bars}${capLine}</svg></div>`;
   const bm=u.by_model.slice(0,8),top=Math.max(...bm.map(m=>m.usd),.01);
   const models=`<div class="ucard"><h4>By model · 7 days</h4>${bm.length?bm.map(m=>`<div class="umrow"><span class="mono" title="${esc(m.provider)}">${esc(m.model||m.provider)}</span><div class="bar"><i style="width:${m.usd/top*100}%"></i></div><b>${money(m.usd)}</b><span class="hint">${m.tasks}</span></div>`).join(""):`<p class="hint">No runs yet.</p>`}</div>`;
-  const hist=u.history||[];let trend="";
-  if(hist.length>=2){const t0=hist[0][0],t1=hist[hist.length-1][0],px=t=>6+(t-t0)/((t1-t0)||1)*548,py=v=>96-v*88,pts=hist.map(h=>`${px(h[0]).toFixed(1)},${py(h[1]).toFixed(1)}`).join(" ");
-    trend=`<div class="ucard"><h4>Weekly limit used</h4><svg viewBox="0 0 560 100" width="100%" class="uchart"><line x1="0" x2="560" y1="${py(.8)}" y2="${py(.8)}" stroke="var(--line)" stroke-dasharray="3 3"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/></svg></div>`}
+  const H7=A.filter(a=>(a.history||[]).length>=2);let trend="";
+  if(H7.length){const all=H7.flatMap(a=>a.history.map(h=>h[0])),t0=Math.min(...all),t1=Math.max(...all),px=t=>6+(t-t0)/((t1-t0)||1)*548,py=v=>96-v*88;
+    trend=`<div class="ucard"><h4>Weekly limit used <span class="legend">${H7.map(a=>`<i style="background:${a.color}"></i>${esc(a.short)} `).join("")}</span></h4><svg viewBox="0 0 560 100" width="100%" class="uchart"><line x1="0" x2="560" y1="${py(.8)}" y2="${py(.8)}" stroke="var(--line)" stroke-dasharray="3 3"/>${H7.map(a=>`<polyline points="${a.history.map(h=>`${px(h[0]).toFixed(1)},${py(h[1]).toFixed(1)}`).join(" ")}" fill="none" style="stroke:${a.color}" stroke-width="2" stroke-linejoin="round"><title>${esc(acctTip(a))}</title></polyline>`).join("")}</svg></div>`}
   return plan+daily+models+trend}
 function paintUsage(){const u=S.usage,g=$("#gbar");if(!u||!g)return;
-  const h=gbarHtml(u);if(g._h!==h){g._h=h;g.innerHTML=h}g.hidden=false;
+  const h=gbarHtml(u);if(g._h!==h){g._h=h;g.innerHTML=h}g.hidden=false;paintStatus();
   if($("#usage")){const x=usageHtml(u);if($("#usage")._h!==x){$("#usage")._h=x;$("#usage").innerHTML=x}}}
 async function loadUsage(){try{S.usage=await api("/api/usage?days=14&tz="+(-new Date().getTimezoneOffset()));paintUsage()}catch{}}
 const scratchLabel=i=>{const r=i.repos[0];return (r?r.path.split("/").pop():i.task?.title||i.id).slice(0,48)+(r?.branch?` · ${r.branch}`:"")+` · ${ago(i.mtime)}`};
@@ -1503,8 +1508,8 @@ async function refreshExecs(){
     S.execs=(await api("/api/executors")).executors;
     $("#execs").innerHTML=S.execs.map(e=>`<span class="ex" title="${esc(e.detail)}"><span class="dot ${e.available&&e.enabled?"ok":""}"></span>${esc(e.name)}</span>`).join("");
     api("/api/update").then(u=>{S.update=u;$("#updPill").hidden=!u.available;$("#updPill").title=`${u.current} → ${u.latest}`}).catch(()=>{});
-    const sp=h.spent||{},wk=h.plan?.windows?.seven_day;
-    $("#spend").textContent=`${money(sp.api)} API · ≈${money(sp.subscription)} plan · ${h.stats.today_tasks} tasks`+(wk?.utilization!=null?` · Claude week ${pctOf(wk.utilization)}${h.plan.used_last_day!=null?` (24 h +${pctOf(h.plan.used_last_day)})`:""}`:"")+(h.plan?.blocked?" · Claude held":"");paintStatus();
+    const sp=h.spent||{};
+    $("#spend").textContent=`${money(sp.api)} API · ≈${money(sp.subscription)} plan · ${h.stats.today_tasks} tasks`+(h.plan?.blocked?" · Claude held":"");paintStatus();
     if(h.build){S.pageBuild=S.pageBuild||h.build;if(h.build!==S.pageBuild)reloadWhenIdle()}
     $("#conn").title=`desk ${h.version}${h.build?" · "+h.build:""}`;if(!$("#build"))$("#conn").insertAdjacentHTML("afterend",`<div class="hint" id="build"></div>`);$("#build").textContent=$("#conn").title;
     $("#spend").title=(h.capped?.length?`Daily cap reached: ${h.capped.join(", ")}. `:"")+(h.cooling?.length?`Rate-limited, skipped for now: ${h.cooling.join(", ")}`:"");

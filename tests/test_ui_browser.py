@@ -446,6 +446,25 @@ def test_reduced_motion_keeps_gestures_without_movement(browser, desk):
     g.ctx.close()
 
 
+def test_usage_bar_has_a_slice_per_account(wide, phone):
+    acct = """(n,f,e,wk,five)=>({name:n,family:f,email:e,label:n,nick:'',plan:'pro',reports:true,day:{usd:0,tasks:0},week:{usd:1,tasks:2},history:[[1,.1,9],[2,wk,9]],
+      windows:{seven_day:{label:'weekly',utilization:wk,resets_at:Date.now()/1000+9e4},five_hour:{label:'5-hour',utilization:five,status:five>=1?'rejected':'allowed',resets_at:Date.now()/1000+900}}})"""
+    for g, bar in ((wide, "#stBar"), (phone, "#tabUse")):
+        if g is phone:
+            g.js("setView('sessions')")
+        g.js(f"(()=>{{const a={acct};loadUsage=async()=>{{}};S.usage.subscriptions=[a('claude','claude','ann@x.io',.6,1),a('claude:1','claude','work@x.io',.2,.1),a('codex','codex','g@x.io',0,0)];paintUsage()}})()")
+        assert g.p.locator(f"{bar} .uslice").count() == 3 and g.p.is_visible(bar)
+        text = g.p.locator(bar).inner_text()
+        assert "ann" in text and "5h full" in text and "20%" in text and "ChatGPT" in text
+        assert len(set(g.js(f"$$('{bar} .utrack i').map(e=>getComputedStyle(e).backgroundColor)"))) == 3
+        g.shot(f"usage-bar-{bar[1:]}")
+    phone.p.click("#tabUse")
+    phone.until("S.view==='usage'")
+    assert phone.p.locator("#usage .ugrid .urow").count() == 3
+    phone.until("$('#main').scrollWidth<=$('#main').clientWidth")  # once the screen has slid in
+    phone.shot("usage-page-phone")
+
+
 def test_desktop_navigation_keys_and_settings_groups(wide):
     p = wide.p
     assert p.is_visible("#nav") and not p.is_visible("#tabbar") and not p.is_visible(".topbar")

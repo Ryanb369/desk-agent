@@ -275,9 +275,10 @@ def label(name: str) -> str:
 
 
 def _forget(name: str) -> None:
-    from server import catalog
+    from server import catalog, plan_usage
 
     catalog.drop(name)
+    plan_usage.forget(name)
     if is_extra(name):
         shutil.rmtree(home(name), ignore_errors=True)  # links are unlinked, not followed
 

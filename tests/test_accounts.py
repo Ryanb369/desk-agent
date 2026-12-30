@@ -26,6 +26,9 @@ elif a[:1] == ["app-server"]:
         m = json.loads(line)
         if m["method"] == "account/read":
             say({"id": m["id"], "result": {"account": {"type": "chatgpt", "email": email, "planType": "plus"} if email else None}})
+        elif m["method"] == "account/rateLimits/read":
+            say({"id": m["id"], "result": {"rateLimits": {"primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": time.time() + 600},
+                                                          "secondary": {"usedPercent": 12, "windowDurationMins": 10080, "resetsAt": time.time() + 9999}}}})
         elif m["method"] == "model/list":
             c = m["params"].get("cursor")
             say({"id": m["id"], "result": {"data": [{"model": "gpt-b" if c else "gpt-a", "displayName": "GPT-B" if c else "GPT-A", "hidden": False},
@@ -35,6 +38,10 @@ elif a[:1] == ["app-server"]:
             time.sleep(.3)
             open(who, "w").write("gpt@x.io"); open(os.path.join(home, "auth.json"), "w").write("{}")
             say({"method": "account/login/completed", "params": {"success": True}})
+elif a == ["-p", "/usage"]:
+    week = 20 if email == "work@x.io" else 70
+    print("Current session: 5%% used · 23m of 5h · resets Dec 30, 6:50am (UTC)")
+    print("Current week (all models): " + str(week) + "%% used · day 2 of 7 · resets Jan 4, 2099, 2pm (UTC)")
 elif "--input-format" in a:
     sys.stdin.readline()
     say({"type": "control_response", "response": {"subtype": "success", "response": {
@@ -166,3 +173,33 @@ def test_switching_to_another_maker_brings_the_conversation(desk, monkeypatch):
     r2 = desk.post(f"/api/sessions/{r['id']}/send", json={"text": "Name?", "provider": "claude", "tier": "auto", "model": "opus"}).json()["task"]
     t = wait(lambda: (x := desk.get(f"/api/tasks/{r2['id']}").json()) and x["status"] == "completed" and x)
     assert "--resume" not in json.loads(t["result"])["args"] and "Biscuit" in json.loads(t["result"])["args"][-1]
+
+
+def test_usage_covers_every_account(desk, monkeypatch):
+    """Each Claude and ChatGPT account reports its own limits; only the main login's count for the guard."""
+    name, _ = add_claude(desk)
+    monkeypatch.setenv("CODEX_HOME", str(config.CODEX_HOME))
+    s = desk.post("/api/ai-accounts/login", json={"type": "codex"}).json()
+    wait(lambda: desk.get(f"/api/ai-accounts/{s['name']}/login").json()["state"] == "done")
+    subs = {x["name"]: x for x in desk.get("/api/usage").json()["subscriptions"]}
+    week = {n: x["windows"]["seven_day"]["utilization"] for n, x in subs.items() if x["reports"]}
+    assert week == {"claude": .7, name: .2, "codex": .12}
+    assert subs["codex"]["windows"]["five_hour"]["status"] == "rejected" and subs[name]["email"] == "work@x.io"
+    assert subs["claude"]["windows"]["seven_day"]["resets_at"] == 4071218400  # the year in the text counts
+    assert plan_usage.summary()["windows"]["seven_day"]["utilization"] == .7
+    assert {x["name"] for x in desk.get("/api/plan-usage").json()["accounts"]} >= set(week)
+    plan_usage.forget(name)
+    assert name not in plan_usage._load()["accounts"]
+
+
+def test_window_past_its_reset_starts_from_zero_and_unknown_resets_keep_the_day_share():
+    now = time.time()
+    plan_usage.reset_for_tests()
+    ev = lambda u, r: {"rate_limit_info": {"rateLimitType": "seven_day", "utilization": u, "resetsAt": r, "status": "allowed"}}  # noqa: E731
+    plan_usage.record(ev(.9, now - 5), now - 60, "codex")
+    assert plan_usage.accounts_view("codex", now)["windows"]["seven_day"]["utilization"] == 0
+    plan_usage.record(ev(.5, None), now - 90000)
+    plan_usage.record(ev(.55, None), now - 50000)
+    plan_usage.record(ev(.59, now + 9999), now)
+    assert abs(plan_usage.used_last_day(now) - .09) < 1e-9
+    plan_usage.reset_for_tests()
