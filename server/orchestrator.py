@@ -17,13 +17,17 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import accounts, artifacts, config, desk_context, plan_usage, providers, settings_store, spaces, worktrees
+from . import accounts, artifacts, config, desk_context, plan_usage, providers, settings_store, spaces, uploads, worktrees
 from .db import TERMINAL, Database
 from .events import EventHub
-from .providers.base import RunResult
+from .providers.base import RunResult, Stalled
 
 AttentionCb = Callable[[str, dict], Awaitable[None]]
 ASK_WAIT = 600  # how long ask_user holds a live run open; after that the question waits with the run ended
+REAP_GRACE = 60  # an unfinished task with no live run for this long is dead
+MAX_RESTARTS = 2  # how often a goal's task is picked up again after desk restarts under it
+CARRY_ON = (" Check what is already done (git status, files, running processes), don't redo it, and carry on until the task"
+            " is finished. Commit work as you go, and run anything long in the background with a timeout instead of waiting on it.")
 DoneCb = Callable[[dict], Awaitable[None]]
 
 CONTRACT = (
@@ -208,7 +212,7 @@ def split_summary(text: str) -> tuple[str, str]:
 
 def add_qa(meta: dict, question: str, answer: str, by: str) -> dict:
     """Keep a goal's or task's questions and their answers (latest 20) so the chat can show them."""
-    qa = [*(meta.get("qa") or []), {"q": question[:500], "a": answer[:800], "by": by, "at": time.time()}][-20:]
+    qa = [*(meta.get("qa") or []), {"q": question[:500], "a": answer[:4000 if by == "reply" else 800], "by": by, "at": time.time()}][-20:]
     return {**meta, "qa": qa}
 
 
@@ -227,6 +231,7 @@ class Runtime:
     handle: Optional[asyncio.Task] = None
     progress: str = ""
     last_progress_at: float = 0.0
+    over: bool = False  # the run ended: a question still waiting on it is abandoned
 
 
 class TaskOrchestrator:
@@ -252,11 +257,47 @@ class TaskOrchestrator:
         # asyncio primitives stick to the loop they were first contended on; a restart may run on a new one
         self.sem, self._drain_lock = asyncio.Semaphore(config.MAX_PARALLEL), asyncio.Lock()
         for row in await self.db.unfinished():
+            meta = row["meta"] or {}
             if row["status"] == "queued":
+                self._spawn(row["id"])
+            elif await self._restore_finished(row):
+                pass
+            elif (row["status"] == "running" and row["goal_id"] and row["session_id"]
+                  and (p := providers.registry().get(row["provider"])) and p.resumable and meta.get("restarts", 0) < MAX_RESTARTS):
+                await self.db.update_task(row["id"], status="queued",
+                                          meta=lambda m: {**m, "restarts": m.get("restarts", 0) + 1, "interrupted": True})
+                await self.db.log_event(row["id"], "queued", {"why": "resuming after a restart"})
                 self._spawn(row["id"])
             else:
                 await self.db.update_task(row["id"], status="failed", summary="interrupted by restart", finished_at=time.time())
         logger.info("orchestrator ready")
+
+    async def _restore_finished(self, row: dict) -> bool:
+        """A task that had already completed but reads as live again: put it back."""
+        if not (row["finished_at"] and row["result"]):
+            return False
+        await self.db.update_task(row["id"], status="completed", question="")
+        return True
+
+    async def reap(self, grace: float = REAP_GRACE) -> None:
+        """A goal waits for its tasks and the UI shows them working, so a task with no live run behind it would
+        hang both for ever. Start a lost queued one; settle any other."""
+        if self.stopping:
+            return
+        for row in await self.db.unfinished():
+            rt = self._rt.get(row["id"])
+            if (rt and (not rt.handle or not rt.handle.done())) or time.time() - row["updated_at"] < grace:
+                continue
+            logger.warning(f"task {row['id']} is {row['status']} with no live run")
+            self._rt.pop(row["id"], None)
+            if row["status"] == "queued":
+                self._spawn(row["id"])
+                continue
+            if not await self._restore_finished(row):
+                await self._finish(row["id"], "failed", "the run stopped without reporting back; retry it")
+                continue
+            await self._publish(row["id"])
+            await self._notify_done(await self.db.get_task(row["id"]))
 
     async def shutdown(self) -> None:
         # Leave statuses alone: start() re-queues queued tasks and marks running ones interrupted.
@@ -273,13 +314,14 @@ class TaskOrchestrator:
         prompt = (prompt or "").strip()
         if not prompt:
             raise ValueError("empty objective")
+        words = uploads.plain(prompt)
         if kind in ("auto", "", None):
-            kind = classify(prompt)
+            kind = classify(words)
         if kind not in ("ask", "research", "code", "web"):
             raise ValueError(f"unknown kind {kind}")
         meta = dict(meta or {})
         if tier in ("auto", "", None):
-            tier = pick_tier(prompt, kind, cwd)
+            tier = pick_tier(words, kind, cwd)
         else:
             meta["requested_tier"] = tier
         if cwd:
@@ -298,7 +340,7 @@ class TaskOrchestrator:
         if kind == "web" and cwd:  # also follow-ups of threads filed as web before
             kind = "code"
         task = await self.db.create_task(
-            prompt, kind, tier=tier, provider=provider, title=(title or _title(prompt))[:120], goal_id=goal_id,
+            prompt, kind, tier=tier, provider=provider, title=(uploads.plain(title) or _title(words))[:120], goal_id=goal_id,
             cwd=cwd, session_id=resume, meta={**meta, "requested_provider": provider},
         )
         await self.db.log_event(task["id"], "queued", {"kind": kind, "tier": tier})
@@ -320,8 +362,8 @@ class TaskOrchestrator:
         rt.reply.set()
         await self.db.log_event(task_id, "human_reply", {"reply": reply[:500]})
         # Not "waiting" any more as far as anyone looking is concerned, and the exchange stays in the chat.
-        meta = add_qa(task.get("meta") or {}, task.get("question") or "", reply, "you")
-        out = await self.db.update_task(task_id, answer=reply, question="", status="running", meta=meta)
+        out = await self.db.update_task(task_id, answer=reply, question="", status="running",
+                                        meta=lambda m: add_qa(m, task.get("question") or "", reply, "you"))
         await self._publish(task_id)
         return out  # type: ignore[return-value]
 
@@ -398,16 +440,7 @@ class TaskOrchestrator:
 
     # ---- sessions: a root task and its follow-up turns ------------------
     async def session_turns(self, root_id: str) -> list[dict]:
-        rows = await self.db.list_tasks(2000, light=True)
-        parent = {t["id"]: (t["meta"] or {}).get("parent") for t in rows}
-
-        def root(i: str) -> str:
-            for _ in range(500):
-                if not parent.get(i):
-                    break
-                i = parent[i]
-            return i
-        return sorted((t for t in rows if not t["goal_id"] and root(t["id"]) == root_id), key=lambda t: t["created_at"])
+        return await self.db.session_turns(root_id)
 
     async def send(self, root_id: str, text: str, now: bool = False, **opts: Any) -> dict:
         """A message to a session: answers a waiting question, queues behind a running turn (or interrupts it when
@@ -423,13 +456,15 @@ class TaskOrchestrator:
             return {"task": public(await self.followup(self._base(turns)["id"], text, **opts))}
         root = await self.db.get_task(root_id) or turns[0]
         item = {"text": text, **opts}
-        q = list((root["meta"] or {}).get("queue") or [])
-        q = [item, *q] if now else [*q, item]
-        await self.db.update_task(root_id, meta={**root["meta"], "queue": q[:20]})
+        def add(m: dict) -> dict:
+            q = list(m.get("queue") or [])
+            return {**m, "queue": ([item, *q] if now else [*q, item])[:20]}
+
+        root = await self.db.update_task(root["id"], meta=add) or root
         await self._publish(root_id)
         if now:
             await self.cancel(last["id"])  # the queue drains as the turn ends
-        return {"queued": len(q)}
+        return {"queued": len(root["meta"].get("queue") or [])}
 
     async def stop(self, root_id: str) -> int:
         live = [t for t in await self.session_turns(root_id) if t["status"] not in TERMINAL]
@@ -438,15 +473,17 @@ class TaskOrchestrator:
         return len(live)
 
     async def unqueue(self, root_id: str, index: int) -> list:
-        root = await self.db.get_task(root_id)
+        def drop(m: dict) -> dict:
+            q = list(m.get("queue") or [])
+            if 0 <= index < len(q):
+                q.pop(index)
+            return {**m, "queue": q}
+
+        root = await self.db.update_task(root_id, meta=drop)
         if not root:
             raise KeyError("no such session")
-        q = list((root["meta"] or {}).get("queue") or [])
-        if 0 <= index < len(q):
-            q.pop(index)
-        await self.db.update_task(root_id, meta={**root["meta"], "queue": q})
         await self._publish(root_id)
-        return q
+        return root["meta"]["queue"]
 
     @staticmethod
     def _base(turns: list[dict]) -> dict:
@@ -468,8 +505,18 @@ class TaskOrchestrator:
         turns = await self.session_turns(root_id)
         if not turns or any(t["status"] not in TERMINAL for t in turns):
             return
-        item = q.pop(0)
-        await self.db.update_task(root_id, meta={**root["meta"], "queue": q})
+        taken: list[dict] = []
+
+        def pop(m: dict) -> dict:
+            rest = list(m.get("queue") or [])
+            if rest:
+                taken.append(rest.pop(0))
+            return {**m, "queue": rest}
+
+        await self.db.update_task(root_id, meta=pop)
+        if not taken:
+            return
+        item = taken[0]
         await self._publish(root_id)
         await self.followup(self._base(turns)["id"], item.pop("text"), **{k: v for k, v in item.items() if k in
                                                                             ("access", "provider", "tier", "kind", "model")})
@@ -477,6 +524,8 @@ class TaskOrchestrator:
     # ---- desk tools a running Claude calls (ask_user, show_file) ---------
     async def ask_from_tool(self, task_id: str, question: str, options: list[str]) -> str:
         rt, task = self._rt.get(task_id), await self.db.get_task(task_id)
+        if rt and rt.reply and not rt.reply.is_set():
+            return "A question of yours is already waiting for the operator; ask one at a time."
         if not rt or not task or task["status"] != "running" or not question:
             return "Can't ask now: this run isn't live. End your turn with only 'QUESTION: <the question>'."
         try:
@@ -491,37 +540,38 @@ class TaskOrchestrator:
         task = await self.db.get_task(task_id)
         if not task:
             return []
-        if isinstance(items, list):
-            plan = [{"content": str(i.get("content", ""))[:120], "status": i.get("status") if i.get("status") in
-                     ("pending", "in_progress", "completed") else "pending"} for i in items[:12] if isinstance(i, dict)]
-        else:
-            plan = [dict(i) for i in (task["meta"] or {}).get("plan") or []]
-        if advance:
-            cur = next((i for i in plan if i["status"] == "in_progress"), None)
-            if cur:
-                cur["status"] = "completed"
-            if (nxt := next((i for i in plan if i["status"] == "pending"), None)):
-                nxt["status"] = "in_progress"
-        await WorkerContext(self, self._rt.get(task_id) or Runtime(task_id), task).step({"t": "plan", "items": plan})
-        return plan
+        def change(m: dict) -> dict:
+            if isinstance(items, list):
+                plan = [{"content": str(i.get("content", ""))[:120], "status": i.get("status") if i.get("status") in
+                         ("pending", "in_progress", "completed") else "pending"} for i in items[:12] if isinstance(i, dict)]
+            else:
+                plan = [dict(i) for i in m.get("plan") or []]
+            if advance:
+                cur = next((i for i in plan if i["status"] == "in_progress"), None)
+                if cur:
+                    cur["status"] = "completed"
+                if (nxt := next((i for i in plan if i["status"] == "pending"), None)):
+                    nxt["status"] = "in_progress"
+            return {**m, "plan": plan}
+
+        task = await self.db.update_task(task_id, meta=change)
+        await self._publish(task_id)
+        return task["meta"]["plan"]
 
     async def show_files(self, task_id: str, paths: list[str], caption: str = "") -> list[str]:
         task = await self.db.get_task(task_id)
         if not task or not task["cwd"]:
             return []
-        shown = list((task["meta"] or {}).get("shown") or [])
-        out = []
+        out: dict[str, dict] = {}
         for raw in paths[:10]:
             rel = os.path.relpath(raw, task["cwd"]) if os.path.isabs(raw) else os.path.normpath(raw)
             if (f := artifacts.resolve(task["cwd"], rel)):
-                shown = [x for x in shown if x["path"] != rel] + [{"path": rel, "status": "edited", "size": f.stat().st_size,
-                                                                   "review": caption[:120] or "Shared"}]
-                out.append(rel)
+                out[rel] = {"path": rel, "status": "edited", "size": f.stat().st_size, "review": caption[:120] or "Shared"}
         if out:
-            fresh = await self.db.get_task(task_id) or task
-            await self.db.update_task(task_id, meta={**fresh["meta"], "shown": shown})
+            await self.db.update_task(task_id, meta=lambda m: {
+                **m, "shown": [x for x in m.get("shown") or [] if x["path"] not in out] + list(out.values())})
             await self._publish(task_id)
-        return out
+        return list(out)
 
     async def get(self, task_id: str) -> Optional[dict]:
         return await self.db.get_task(task_id)
@@ -552,14 +602,21 @@ class TaskOrchestrator:
             logger.exception(f"task {rt.id} failed")
             await self._finish(rt.id, "failed", f"{type(exc).__name__}: {exc}"[:600])
         finally:
+            rt.over = True
+            if rt.reply:  # the agent gave up on its ask_user call and finished: stop waiting for an answer
+                rt.reply.set()
             self._rt.pop(rt.id, None)
             (config.DATA_DIR / "mcp" / f"{rt.id}.json").unlink(missing_ok=True)  # the run's own MCP config holds the token
 
     async def _execute(self, rt: Runtime, task: dict) -> None:
         kind, tier = task["kind"], task["tier"]
         await self.refresh_caps()
+        attached = uploads.used(task["goal"])
         try:
             provider, model = providers.route(kind, tier, task["provider"])
+            if attached and (kind == "web" or not providers.full_harness(provider.name)):  # only an agent run can open files
+                kind = "code"
+                provider, model = providers.route(kind, tier, task["provider"])
         except providers.NoProvider as exc:
             held, why, until = plan_usage.blocked()
             if held:
@@ -573,9 +630,10 @@ class TaskOrchestrator:
             model = meta["model"]
         full = providers.full_harness(provider.name) and kind != "web"
         # A full-harness run can write files on any kind of task: give it its own scratch folder, never desk's data dir.
-        cwd = task["cwd"] or (str(_workdir(task["id"])) if kind == "code" or full else "")
+        cwd = task["cwd"] or (str(await asyncio.to_thread(_workdir, task["id"])) if kind == "code" or full else "")
         await self.db.update_task(rt.id, status="running", started_at=time.time(), model=model, cwd=cwd,
-                                  provider=provider.name, meta={**task["meta"], "ran_on": provider.name})
+                                  provider=provider.name,
+                                  meta=lambda m: {**m, "ran_on": provider.name})
         await self.db.log_event(rt.id, "started", {"provider": provider.name, "model": model})
         await self._publish(rt.id)
 
@@ -597,7 +655,7 @@ class TaskOrchestrator:
         prompt = await self._prompt(task, contract)
         goal = await self.db.get_goal(task["goal_id"]) if task["goal_id"] else None
         earlier = [t["cwd"] for t in await self.db.list_tasks(60, goal_id=goal["id"], light=True)] if goal else []
-        dirs = [d for d in dict.fromkeys([*desk_context.projects(), (goal or {}).get("workspace") or "", *earlier])
+        dirs = [d for d in dict.fromkeys([*desk_context.projects(), str(uploads.DIR), (goal or {}).get("workspace") or "", *earlier])
                 if d and d != cwd and Path(d).is_dir()]
         access = meta.get("access", "") if meta.get("access") in ACCESS else ""
         system = (FULL_SYSTEMS if full else SYSTEMS).get(kind, SYSTEMS.get(kind, "")) + (AUTONOMY if goal else "") + (PLAN_NOTE if access == "plan" else "") + (INTENT if full or kind == "code" else "") + (APP + DEVICES if full else "")
@@ -612,10 +670,13 @@ class TaskOrchestrator:
         if spec.resume or spec.cloud:
             spec.resume = "" if spec.cloud else spec.resume
             spec.prompt = task["goal"] + ("" if spec.cloud else contract)
+        if meta.get("interrupted") and spec.resume:
+            spec.prompt = "Desk restarted while you were working on this task." + CARRY_ON + contract
+        spec.stall = 0 if spec.cloud else config.TASK_STALL_SECS
         totals = {"cost": 0.0, "tin": 0, "tout": 0}
         ctx = WorkerContext(self, rt, task)
         before = await asyncio.to_thread(artifacts.snapshot, cwd) if (kind == "code" or full) and cwd else None
-        attempt = limited = nudged = 0
+        attempt = limited = nudged = continued = 0
         while attempt < 4:
             if self.sem.locked():  # otherwise it reads "Working…" with nothing happening
                 await ctx.progress(f"Waiting for one of the {config.MAX_PARALLEL} parallel runs to finish…")
@@ -624,6 +685,19 @@ class TaskOrchestrator:
                     raise asyncio.CancelledError()
                 try:
                     res = await provider.run(spec, ctx.progress)
+                except asyncio.TimeoutError as exc:
+                    why = (f"no output for {spec.stall / 60:.0f} min" if isinstance(exc, Stalled)
+                           else f"the {spec.timeout / 60:.0f} min time limit")
+                    session = ((await self.db.get_task(rt.id)) or task)["session_id"]
+                    if continued >= config.TASK_CONTINUES or not (provider.resumable and session):
+                        raise RuntimeError(f"executor timed out ({why}, {continued + 1} runs). Partial work is in {spec.cwd};"
+                                           " continue from it in smaller steps") from exc
+                    continued += 1
+                    await self.db.log_event(rt.id, "continued", {"why": why, "n": continued})
+                    await ctx.progress(f"Stopped after {why}; picking up where it left off…")
+                    spec.resume, spec.fork = session, False
+                    spec.prompt = f"You were stopped after {why}." + CARRY_ON + contract
+                    continue
                 except RuntimeError as exc:
                     res = RunResult(error=str(exc))
                 spec.fork = False  # forked once; later runs continue the new session
@@ -632,7 +706,7 @@ class TaskOrchestrator:
                 limited += 1
                 providers.cool_down(provider.name, res.error)
                 await self.db.log_event(rt.id, "rate_limited", {"provider": provider.name, "error": res.error[:200]})
-                provider, spec.model = providers.route(kind, tier)
+                provider, spec.model = providers.route("code" if attached else kind, tier)
                 if full and not providers.full_harness(provider.name):  # the next executor has no desk tools: back to text lines
                     contract, prompt = CONTRACT, await self._prompt(task, CONTRACT)
                 spec.resume, spec.prompt = "", prompt
@@ -723,14 +797,14 @@ class TaskOrchestrator:
         parts = [task["goal"]]
         if (parent := (task["meta"] or {}).get("parent")) and (said := await self._earlier(parent)):
             parts.append(said)
-        mem = await recall_block(self.db, task["goal"], task["goal_id"])
+        mem = await recall_block(self.db, uploads.plain(task["goal"]), task["goal_id"])
         if mem:
             parts.append(f"\nCONTEXT FROM MEMORY (may help, verify if critical):\n{mem}")
         if task["cwd"]:
             parts.append(f"\nWorking directory: {task['cwd']}")
             parts.append(worktrees.note(task["cwd"]))
             if spaces.is_personal(task["cwd"]):
-                parts.append(await spaces.context(task["goal"]))
+                parts.append(await spaces.context(uploads.plain(task["goal"])))
         missing = (task["meta"] or {}).get("missing_cwd")
         if missing:
             cands = (task["meta"] or {}).get("cwd_candidates") or []
@@ -739,7 +813,7 @@ class TaskOrchestrator:
                          " If the task needs the project, find it first (other folders, git remotes, ~/.claude/projects,"
                          " GitHub) and work there, and tell the operator where it is so they can fix the project in desk.")
         if not task["goal_id"]:  # the operator's own question: it may well be about desk's goals and tasks
-            parts.append(await desk_context.snapshot(self.db, task["goal"]))
+            parts.append(await desk_context.snapshot(self.db, uploads.plain(task["goal"])))
         return "\n".join(p for p in parts if p) + contract
 
     async def _complete(self, task_id: str, task: dict, summary: str, report: str, provider: str, model: str,
@@ -751,7 +825,7 @@ class TaskOrchestrator:
             provider=provider, model=model, session_id=session_id or fresh["session_id"], cost_usd=round(cost, 5),
             billing=providers.billing(provider),
             tokens_in=tin, tokens_out=tout, finished_at=time.time(),
-            meta={**fresh["meta"], **(meta or {}), "duration_s": round(time.time() - (fresh["started_at"] or time.time()), 1)},
+            meta=lambda m: {**m, **(meta or {}), "duration_s": round(time.time() - (fresh["started_at"] or time.time()), 1)},
         )
         await self.db.log_event(task_id, "completed", {"summary": summary[:400]})
         if summary and task["kind"] in ("research", "code", "web"):
@@ -842,8 +916,7 @@ class WorkerContext:
                 await db.update_task(self.rt.id, session_id=step["id"])
             return
         if step.get("t") == "plan":  # the agent's task list, pinned under its message
-            fresh = await db.get_task(self.rt.id) or self.task
-            await db.update_task(self.rt.id, meta={**fresh["meta"], "plan": step.get("items") or []})
+            await db.update_task(self.rt.id, meta=lambda m: {**m, "plan": step.get("items") or []})
             await self._orch._publish(self.rt.id)
             return
         step = {**step, "at": time.time()}
@@ -866,31 +939,36 @@ class WorkerContext:
                 raise asyncio.CancelledError()
             if ans:
                 await db.log_event(self.rt.id, "auto_answered", {"q": question[:500], "a": ans[:800], "kind": kind})
-                fresh = await db.get_task(self.rt.id) or self.task
-                await db.update_task(self.rt.id, meta=add_qa(fresh["meta"] or {}, question, ans, "director"))
+                await db.update_task(self.rt.id, meta=lambda m: add_qa(m, question, ans, "director"))
                 await self._orch._publish(self.rt.id)
                 await self.progress(f"director answered: {ans[:150]}")
                 return ans
-        self.rt.reply = asyncio.Event()
-        task = await db.get_task(self.rt.id) or self.task
+        reply_event = self.rt.reply = asyncio.Event()
         await db.update_task(self.rt.id, status="waiting_for_human", question=question[:500],
-                             meta={**task["meta"], "question_kind": kind, "question_options": options or []})
+                             meta=lambda m: {**m, "question_kind": kind, "question_options": options or []})
         await db.log_event(self.rt.id, "waiting_for_human", {"q": question[:500], "kind": kind})
         await self._orch._publish(self.rt.id)
         await self._orch._attention(f"A task needs you: {question[:140]}", await db.get_task(self.rt.id))
         try:
-            await asyncio.wait_for(self.rt.reply.wait(), wait)
+            await asyncio.wait_for(reply_event.wait(), wait)
         except asyncio.TimeoutError:
-            self.rt.reply = None
-            await db.update_task(self.rt.id, status="running", question="")
-            await self._orch._publish(self.rt.id)
+            await self._resume_running()
             raise
         if self.rt.cancel.is_set():
             raise asyncio.CancelledError()
-        reply, self.rt.reply_value, self.rt.reply = self.rt.reply_value, "", None
-        await db.update_task(self.rt.id, status="running", question="")
-        await self._orch._publish(self.rt.id)
+        if self.rt.over:
+            raise asyncio.TimeoutError()
+        reply, self.rt.reply_value = self.rt.reply_value, ""
+        await self._resume_running()
         return reply
+
+    async def _resume_running(self) -> None:
+        """Back to work after a question. Never revive a task that has finished in the meantime."""
+        self.rt.reply = None
+        task = await self._orch.db.get_task(self.rt.id)
+        if task and not self.rt.over and task["status"] not in TERMINAL:
+            await self._orch.db.update_task(self.rt.id, status="running", question="")
+            await self._orch._publish(self.rt.id)
 
 
 async def recall_block(db: Database, query: str, goal_id: str = "", limit: int = 5, max_chars: int = 1500) -> str:

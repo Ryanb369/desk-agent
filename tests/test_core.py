@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import time
@@ -178,14 +179,20 @@ def test_director_never_runs_two_steps_at_once(client):
         await asyncio.sleep(0.6)
         return await real(*a, **k)
 
-    director._decide = slow
+    publish = director._publish
+
+    async def slow_publish(gid):  # a scheduler tick lands between saving the goal and its first step
+        await asyncio.sleep(0.4)
+        await publish(gid)
+
+    director._decide, director._publish = slow, slow_publish
     try:
         g = client.post("/api/goals", json={"objective": "BAD_TASK slow planner", "max_usd": 1}).json()
         wait_for(lambda: calls)
         time.sleep(1.0)  # several scheduler ticks (0.2 s in tests) land while the planner is thinking
         assert len(calls) == 1
     finally:
-        director._decide = real
+        director._decide, director._publish = real, publish
         client.post(f"/api/goals/{g['id']}/cancel")
 
 
@@ -1669,3 +1676,238 @@ def test_update_check_says_what_is_installed():
         pytest.skip("not a git checkout")
     out = update._check_sync()
     assert out["build"] and out["recent"][0]["text"] and out["recent"][0]["at"] > 0
+
+
+# ---- the ways autopilot used to hang ----------------------------------------
+
+def _done_task(client, text="what is 5+5"):
+    t = client.post("/api/command", json={"text": text, "mode": "ask"}).json()["task"]
+    wait_for(lambda: client.get(f"/api/tasks/{t['id']}").json()["status"] == "completed")
+    return t["id"]
+
+
+def _status(client, tid):
+    return client.get(f"/api/tasks/{tid}").json()["status"]
+
+
+@pytest.mark.parametrize("run_ends_first", [True, False])
+def test_an_abandoned_question_never_revives_a_finished_task(client, monkeypatch, run_ends_first):
+    """The agent's tool call gave up, the run completed, then desk's wait expired and set it 'running' for ever."""
+    from server import main, orchestrator
+    tid = _done_task(client)
+    monkeypatch.setattr(orchestrator, "ASK_WAIT", 0.5)
+    rt = orchestrator.Runtime(tid)
+
+    async def live():
+        await main.db.update_task(tid, status="running")
+        main.orch._rt[tid] = rt
+    client.portal.call(live)
+    fut = client.portal.start_task_soon(main.orch.ask_from_tool, tid, "Where is the source?", [])
+    wait_for(lambda: _status(client, tid) == "waiting_for_human")
+
+    async def finish():
+        if run_ends_first:  # what _run's cleanup does
+            rt.over = True
+            rt.reply.set()
+        await main.db.update_task(tid, status="completed")
+    client.portal.call(finish)
+    assert "hasn't answered" in fut.result(5)
+    assert _status(client, tid) == "completed"
+    main.orch._rt.pop(tid, None)
+
+
+def test_tasks_with_no_live_run_are_settled(client):
+    from server import main
+    ghost, lost = _done_task(client), _done_task(client, "what is 6+6")
+
+    async def break_them():
+        await main.db.update_task(ghost, status="running")  # it has a result: it really did finish
+        await main.db.update_task(lost, status="running", result="", finished_at=0)
+        await main.orch.reap()  # too fresh to judge
+        assert (await main.db.get_task(lost))["status"] == "running"
+        await main.orch.reap(grace=0)
+    client.portal.call(break_them)
+    assert (_status(client, ghost), _status(client, lost)) == ("completed", "failed")
+
+
+def _script(tmp_path, body):
+    p = tmp_path / "cli"
+    p.write_text("#!/bin/sh\n" + body)
+    p.chmod(0o755)
+    return str(p)
+
+
+def test_a_silent_cli_is_stopped_as_stalled(tmp_path):
+    from server.providers.base import Stalled, stream_lines
+
+    async def go():
+        async for _ in stream_lines([_script(tmp_path, "echo hi\nsleep 30\n")], str(tmp_path), 20, stall=0.5):
+            pass
+    t0 = time.time()
+    with pytest.raises(Stalled):
+        asyncio.run(go())
+    assert time.time() - t0 < 5
+
+
+def test_a_detached_process_holding_the_pipes_cannot_hang_the_run(tmp_path, monkeypatch):
+    from server.providers import base
+    real = base._reap
+    monkeypatch.setattr(base, "_reap", lambda proc, secs=10: real(proc, 0.5))
+
+    async def go():
+        lines = base.stream_lines([_script(tmp_path, "setsid sleep 8 &\necho hi\nsleep 30\n")], str(tmp_path), 20)
+        assert await lines.__anext__() == "hi"
+        await lines.aclose()
+    t0 = time.time()
+    asyncio.run(go())
+    assert time.time() - t0 < 5
+
+
+@pytest.mark.parametrize("stuck_runs,status", [(2, "completed"), (99, "failed")])
+def test_a_run_that_times_out_is_resumed_in_its_session(client, monkeypatch, stuck_runs, status):
+    from server.providers import mock
+    from server.providers.base import Stalled
+    real, seen = mock.MockProvider.run, []
+
+    async def run(self, spec, progress=None):
+        if spec.task and ("STALL_ME" in spec.prompt or "You were stopped" in spec.prompt):
+            seen.append((spec.resume, spec.prompt[:20]))
+            if len(seen) <= stuck_runs:
+                await progress({"t": "session", "id": "mock-1"})
+                raise Stalled()
+        return await real(self, spec, progress)
+    monkeypatch.setattr(mock.MockProvider, "run", run)
+    t = client.post("/api/command", json={"text": "STALL_ME write a script", "kind": "code", "mode": "task"}).json()["task"]
+    wait_for(lambda: _status(client, t["id"]) in ("completed", "failed"))
+    assert _status(client, t["id"]) == status
+    assert seen[1] == ("mock-1", "You were stopped aft") and len(seen) == min(stuck_runs + 1, 4)
+
+
+def test_a_goals_running_task_resumes_after_a_restart(client):
+    from server import main
+    from server.providers import mock
+    tid = _done_task(client)
+
+    async def restart():
+        await main.db.update_task(tid, status="running", goal_id="nogoal", session_id="mock-1", result="", finished_at=0, provider="mock")
+        await main.orch.start()
+    client.portal.call(restart)
+    wait_for(lambda: _status(client, tid) == "completed")
+    assert mock.SEEN[-1].resume == "mock-1" and mock.SEEN[-1].prompt.startswith("Desk restarted")
+
+
+def test_a_planner_limit_waits_instead_of_pausing_the_goal(client, monkeypatch):
+    from server import main, providers
+
+    async def limited(*a, **k):
+        raise RuntimeError("API Error: 529 overloaded")
+    monkeypatch.setattr(providers, "complete", limited)
+    gid = client.post("/api/command", json={"text": "learn about widgets", "mode": "goal"}).json()["goal"]["id"]
+    wait_for(lambda: client.portal.call(main.db.get_goal, gid)["next_run_at"] > time.time() + 600)
+    g = client.portal.call(main.db.get_goal, gid)
+    assert g["status"] == "active" and not (g["meta"] or {}).get("errors")
+
+
+def test_desk_tools_outlast_claudes_idle_abort():
+    from server import desk_context, orchestrator
+    cfg = json.loads(open(desk_context.mcp_config("t1")).read())
+    assert cfg["mcpServers"]["desk"]["timeout"] > orchestrator.ASK_WAIT * 1000
+
+
+# ---- follow-ups to an autopilot goal are acted on or answered, never just "done" ----
+
+def _goal(client, gid):
+    return client.get(f"/api/goals/{gid}").json()
+
+
+def _finished_goal(client, **kw):
+    g = client.post("/api/goals", json={"objective": "learn about widgets", "max_usd": 1, **kw}).json()
+    return wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "done" and x, timeout=15)
+
+
+def _script_director(monkeypatch, *decisions):
+    """The planner returns these in turn (the last one repeats); gives back the prompts it was sent."""
+    from server.providers.base import RunResult
+    prompts = []
+
+    async def complete(prompt, system="", **k):
+        prompts.append(prompt)
+        d = decisions[min(len(prompts), len(decisions)) - 1]
+        d = await d() if callable(d) else d
+        return RunResult(text=json.dumps({"thought": "t", "notes": "n", "tasks": [], **d}), model="mock")
+    monkeypatch.setattr(providers, "complete", complete)
+    return prompts
+
+
+def _replies(g):
+    return [x["a"] for x in g["meta"].get("qa", []) if x["by"] == "reply"]
+
+
+def _follow_up(client, gid, text):
+    client.post(f"/api/goals/{gid}/answer", json={"reply": text})
+    return wait_for(lambda: (x := _goal(client, gid))["status"] == "done" and _replies(x) and x, timeout=15)
+
+
+def test_a_planner_that_only_says_done_cannot_drop_a_follow_up(client):
+    g = _finished_goal(client)  # the mock planner says "done" to everything once a task has finished
+    after = _follow_up(client, g["id"], "merge all the branches")
+    assert len(after["tasks"]) == len(g["tasks"]) + 1
+    task = max(after["tasks"], key=lambda t: t["created_at"])
+    assert "merge all the branches" in task["goal"] and task["kind"] == "code" and task["status"] == "completed"
+    assert _replies(after) == [task["summary"]]
+
+
+def test_a_follow_up_question_is_answered(client, monkeypatch):
+    g = _finished_goal(client)
+    prompts = _script_director(monkeypatch, {"status": "done", "reply": "Everything but captions."})
+    after = _follow_up(client, g["id"], "is there anything you didn't deliver")
+    assert _replies(after) == ["Everything but captions."] and len(after["tasks"]) == len(g["tasks"])
+    assert after["report"] == g["report"]  # the reply doesn't wipe the report
+    assert "NOTHING DONE ABOUT IT YET] is there anything you didn't deliver" in prompts[0] and "LAST REPORT" in prompts[0]
+    assert "YOU JUST CHOSE" in prompts[1]  # finishing without work gets a second look
+    prompts.clear()
+    client.post(f"/api/goals/{g['id']}/answer", json={"reply": "why not captions?"})
+    wait_for(lambda: len(prompts) == 2 and _goal(client, g["id"])["status"] == "done")
+    earlier, now = prompts[0].split("EARLIER CONVERSATION")[1].split("LAST REPORT")
+    assert "You: Everything but captions." in earlier and "why not captions?" not in earlier and "why not captions?" in now
+    prompts.clear()
+    client.post(f"/api/goals/{g['id']}/resume")
+    wait_for(lambda: prompts and _goal(client, g["id"])["status"] == "done")
+    assert "OPERATOR MESSAGES" not in prompts[0]  # answered: it isn't brought up again
+
+
+def test_the_second_look_starts_the_work_a_follow_up_asked_for(client, monkeypatch):
+    g = _finished_goal(client)
+    prompts = _script_director(monkeypatch, {"status": "done", "reply": "Merging is your call."},
+                               {"status": "continue", "reply": "Merging now.", "tasks": [{"title": "merge", "kind": "code", "prompt": "merge them"}]},
+                               {"status": "done", "reply": "Merged."})
+    client.post(f"/api/goals/{g['id']}/answer", json={"reply": "merge all the branches"})
+    after = wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "done" and len(_replies(x)) == 2 and x, timeout=15)
+    assert _replies(after) == ["Merging now.", "Merged."] and len(prompts) == 3
+    assert "tasks were started after this one" in prompts[2]
+
+
+def test_a_message_sent_while_the_director_is_planning_is_not_lost(client, monkeypatch):
+    from server import main
+    g = _finished_goal(client)
+
+    async def written_mid_plan():
+        await main.director.answer(g["id"], "and also tidy the readme")
+        return {"status": "done", "reply": "First answered."}
+    prompts = _script_director(monkeypatch, {"status": "done", "reply": "x"}, written_mid_plan, {"status": "done", "reply": "Both answered."})
+    client.post(f"/api/goals/{g['id']}/answer", json={"reply": "is it finished?"})
+    after = wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "done" and _replies(x) and x, timeout=15)
+    assert _replies(after) == ["Both answered."]
+    assert "is it finished?" in prompts[2] and "and also tidy the readme" in prompts[2]
+    assert [x["a"] for x in after["meta"]["qa"] if x["by"] == "you"] == ["is it finished?", "and also tidy the readme"]
+
+
+def test_a_follow_up_past_the_budget_says_so(client):
+    g = _finished_goal(client)
+    client.patch(f"/api/goals/{g['id']}", json={"max_usd": 0})
+    client.post(f"/api/goals/{g['id']}/answer", json={"reply": "add a dark theme"})
+    p = wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "paused" and x)
+    assert p["question"].startswith("Budget reached") and "hasn't been dealt with" in p["question"] and p["report"] == g["report"]
+    client.post(f"/api/goals/{g['id']}/resume")  # extends the budget; the message is still waiting
+    after = wait_for(lambda: (x := _goal(client, g["id"]))["status"] == "done" and x, timeout=15)
+    assert any("add a dark theme" in t["goal"] for t in after["tasks"])

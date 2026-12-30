@@ -11,7 +11,7 @@ from typing import Any, Optional
 from loguru import logger
 from pydantic import BaseModel
 
-from server import providers, settings_store
+from server import providers, settings_store, uploads
 from server.db import TERMINAL
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS previews (id TEXT PRIMARY KEY, data TEXT NOT NULL)"
@@ -63,14 +63,14 @@ def wanted(tasks: list[dict], goals: list[dict]) -> list[dict]:
     for n, (turns, i) in enumerate(rows[:RECENT]):
         first, last, have = turns[0], turns[-1], _items.get(i) or {}
         goal = "objective" in first
-        want = {"id": i, "first": first["objective"] if goal else first["goal"], "auto": first["title"]}
+        want = {"id": i, "first": uploads.plain(first["objective"] if goal else first["goal"]), "auto": first["title"]}
         if _auto(first) and have.get("auto") != first["title"] and len(want["first"].split()) > 4:  # shorter ones are titles already
             want["title"] = True
         ended = last["status"] in TERMINAL
         key = f"{last['id']}:{'end' if ended else 'start'}"
         # goals already report their progress in a sentence, and a stopped or failed turn says so by itself
         if subtext() and not goal and n < NOW_RECENT and last["status"] not in ("failed", "cancelled") and have.get("key") != key:
-            want.update(now=True, key=key, latest=last["goal"], result=last["summary"] if ended else "")
+            want.update(now=True, key=key, latest=uploads.plain(last["goal"]), result=last["summary"] if ended else "")
         if (want.get("title") or want.get("now")) and _tries.get(f"{i}{want.get('key', '')}", 0) < 2:
             out.append(want)
     return out

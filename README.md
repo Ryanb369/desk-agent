@@ -192,7 +192,7 @@ Most settings are in the app. `.env` holds settings for how the server itself ru
 | `DESK_TOKEN` | auto-generated in `data/token` when exposed | bearer token for the API and UI |
 | `DESK_PUBLIC_URL` | — | the URL behind your proxy; requires the token |
 | `DESK_DOMAIN` | `localhost` | domain for the Caddy `edge` profile |
-| `DESK_MAX_PARALLEL` | `3` | concurrent executor runs |
+| `DESK_MAX_PARALLEL` | `0` | concurrent executor runs (0 = no limit) |
 | `DESK_TASK_TIMEOUT_SECS` | `2700` | per-task wall clock |
 | `DESK_AGENT_MAX_TURNS` | `60` | agent turn cap per run |
 | `CLAUDE_CLI_PATH`, `CODEX_CLI_PATH`, … | auto-detected | point at a specific binary |
@@ -287,7 +287,7 @@ All routes are JSON under `/api`. Live updates are on `WS /ws/events`.
 | `GET/POST /api/goals`, `GET/PATCH/DELETE /api/goals/{id}` | goals (+ tasks, timeline) |
 | `POST /api/goals/{id}/answer · pause · resume · cancel · step` | |
 | `GET/POST/PATCH/DELETE /api/memory` | memory (`?q=` search, `?kind=`); `/preview?q=`, `/export` |
-| `GET/POST /api/schedules`, `PATCH/DELETE /api/schedules/{id}`, `POST …/run` | recurring tasks (`cron`: 5 fields or `hourly/daily/weekdays/weekly`) |
+| `GET/POST /api/schedules`, `PATCH/DELETE /api/schedules/{id}`, `POST …/run` | recurring tasks (`cron`: 5 fields or `hourly/daily/weekdays/weekly`; with both day-of-month and weekday set, either one fires, as in cron) |
 | `POST /mcp` | MCP over HTTP (JSON-RPC): `delegate`, `status`, `needs_you`, `answer`, `follow_up`, `cancel`, `recent` |
 | `GET /api/mcp` | Connection details for MCP clients (URL, tools; `?reveal=true` adds the token) |
 | `POST /a/task/{id}/approve\|reject?sig=` · `GET/POST /reply/{task\|goal}/{id}?sig=` | signed links used by phone notifications (no token; expire in 3 days) |

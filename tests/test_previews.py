@@ -94,3 +94,9 @@ def test_an_account_at_its_limit_hands_over(desk, monkeypatch):
         assert out == {"a": {"title": "Game mode"}} and "claude" in providers.cooling()
     finally:
         providers._cooldown.clear()
+
+
+def test_attached_file_paths_stay_out_of_titles(desk):
+    chat(desk, LONG + "\n\nAttached files (open them with your file tools):\n- /data/uploads/ab12/secret-plan.png")
+    wait(lambda: any("another game mode" in a for a in desk.asked))
+    assert not any("secret-plan" in a for a in desk.asked)

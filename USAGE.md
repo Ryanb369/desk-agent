@@ -13,6 +13,8 @@ reports back.
   gets its **own worktree and branch** (`desk/<name>`), so parallel sessions never edit the same checkout.
 - **Autopilot** = a session handed to the director: it plans, runs agents in parallel, answers their questions
   from your goal and keeps going (with a budget) until it's done. Its agents are listed live inside it.
+  Agents that go silent for 20 minutes or hit the time limit are resumed where they stopped, up to 3 times
+  (`DESK_TASK_STALL_SECS`, `DESK_TASK_CONTINUES`); goal agents also resume after desk restarts.
 
 Status: spinner = working · amber diamond = needs you · green dot = finished since you last looked · red ✕ = failed.
 *Active* filters the list to sessions that are working, waiting or unread.
@@ -23,6 +25,7 @@ Read and unread are kept by the server, so reading a session on one device clear
 - **Live transcript.** Every tool call (command, file read/edit, search, MCP call) streams in as it happens,
   collapsed into a *steps* line once the turn finishes. Click a step to see its full input and output.
   The agent's full reply is shown in place, not a summary.
+- **Images and files**: paste, drop or 📎 them into the message box (up to 50 MB each). The agent opens them from disk.
 - **Controls under the message box** apply to the next message and stick for the session:
   - *Model*: Auto, or a specific executor and model (Claude Code · Opus, Codex · …).
   - *Access*: **Plan** (read-only, proposes a plan; an *Approve & run* bar appears under it),
@@ -64,7 +67,7 @@ worktrees off with `"worktrees": false` in `data/config.json`.
 
 ## Directing many agents
 
-- **Backlog** (Inbox): paste one task per line; agents pick cards up by priority up to a parallel limit, each in its
+- **Backlog** (Inbox): paste one task per line; agents pick cards up by priority, all at once unless you set a parallel limit, each in its
   own worktree. Finished cards wait in *Review* for a one-click done. `/todo <task>` works from any message box.
   [docs/backlog.md](docs/backlog.md)
 - **Review & land** (under the session header): files changed, colored diff, commit, merge or squash into main,

@@ -113,7 +113,7 @@ $("#netRetry").onclick=retryNow;
 navigator.serviceWorker?.addEventListener("message",e=>{if(e.data==="shell-updated")reloadWhenIdle()});
 
 /* ---------- refresh (pull, R, or the button) ---------- */
-async function resync(){const [t,g]=await Promise.all([api("/api/tasks?limit=100"),api("/api/goals")]);
+async function resync(){const [t,g]=await Promise.all([api("/api/tasks?limit=100"),api("/api/goals?light=1")]);
   S.tasks=Object.fromEntries(t.tasks.map(x=>[x.id,x]));S.goals=Object.fromEntries(g.goals.map(x=>[x.id,x]));S.loaded=true;schedule()}
 const REFRESHES=["home","sessions","library","project","session","goals","tasks","agents","memory","backlog","schedules","usage","vault","recordings"];
 const refreshable=()=>REFRESHES.includes(S.view)&&S.sess!=="new";
@@ -191,7 +191,7 @@ document.addEventListener("click",a11ySoon);
 const typeable=el=>!!el?.matches?.("textarea,input:not([type=checkbox],[type=range],[type=radio],[type=button])");
 document.addEventListener("focusin",e=>{e.target.closest(".composer")?.classList.add("open");if(TOUCH&&typeable(e.target))document.body.classList.add("kb")});
 document.addEventListener("focusout",()=>setTimeout(()=>{if(!typeable(document.activeElement))document.body.classList.remove("kb")},200));
-document.addEventListener("click",e=>{const c=$("#dock .composer.open");if(c&&!e.target.closest(".composer,[data-fillp],[data-example],#ctx")&&!c.querySelector("textarea").value)c.classList.remove("open")});
+document.addEventListener("click",e=>{const c=$("#dock .composer.open");if(c&&!e.target.closest(".composer,[data-fillp],[data-example],#ctx")&&!c.querySelector("textarea").value&&!pending().length)c.classList.remove("open")});
 
 /* ---------- gestures ---------- */
 const markRead=id=>{const x=sess(id);if(!x)return;S.seen[id]=x.at;post("/api/seen",{id,at:x.at}).catch(()=>{});render()};

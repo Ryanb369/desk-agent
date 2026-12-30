@@ -186,7 +186,8 @@ def status() -> list[dict]:
     for p in registry().values():
         ok, why = available(p)
         known, fam = catalog.get(p.name), accounts.family(p.name)
-        out.append({**p.info(), "available": ok, "detail": why, "enabled": p.name not in disabled, "models": models_for(p),
+        out.append({"name": p.name, "label": p.label, "modes": list(p.modes), "resumable": p.resumable,  # not info(): it would probe again
+                    "available": ok, "detail": why, "enabled": p.name not in disabled, "models": models_for(p),
                     "family": fam, "extra": accounts.is_extra(p.name), "title": title(p.name) if fam in accounts.TYPES else p.label,
                     "nick": accounts.label(p.name) if fam in accounts.TYPES else "", "lists_models": p.lists_models,
                     "catalog": {k: known.get(k) or "" for k in ("email", "plan", "at", "error")} | {"models": known.get("models") or []}})

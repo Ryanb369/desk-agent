@@ -98,7 +98,13 @@ def record(event: dict, now: Optional[float] = None, name: str = MAIN) -> Option
         reading["utilization_at"] = reading["at"]
     st["windows"][kind] = reading
     if kind == WEEK and util is not None:
-        st["history"] = [h for h in st["history"] if h[0] > reading["at"] - 8 * 86400] + [[reading["at"], util, reading["resets_at"]]]
+        hist = [h for h in st["history"] if h[0] > reading["at"] - 8 * 86400]
+        # Every agent message can carry a reading. While the number stands still keep only the first and the latest
+        # of the run, or a busy week piles up tens of thousands of rows that are rewritten on each event.
+        same = lambda h: h[1] == util and round((h[2] or 0) / 3600) == round((reading["resets_at"] or 0) / 3600)  # noqa: E731
+        if len(hist) > 1 and same(hist[-1]) and same(hist[-2]):
+            hist.pop()
+        st["history"] = hist + [[reading["at"], util, reading["resets_at"]]]
     _save()
     return reading
 
@@ -281,10 +287,12 @@ async def refresh(binary: str, max_age: float = 300, name: str = MAIN) -> bool:
 
 
 async def refresh_all(binaries: dict[str, str], wait: float = 8) -> None:
-    """Refresh every account at once. A slow CLI doesn't hold up the page: its reading shows on the next poll."""
+    """Refresh every account at once. Accounts with a reading answer with it straight away (the fresh one takes seconds and
+    shows on the next poll); only those without one are waited for, and not for long."""
     for name, binary in binaries.items():
         if name not in _running:
             t = _running[name] = asyncio.create_task(refresh(binary, name=name))
             t.add_done_callback(lambda _, n=name: _running.pop(n, None))
-    if _running:
-        await asyncio.wait(set(_running.values()), timeout=wait)
+    new = {t for n, t in _running.items() if n in binaries and not _of(n)["windows"]}
+    if new:
+        await asyncio.wait(new, timeout=wait)
