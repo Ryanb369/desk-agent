@@ -1036,7 +1036,8 @@ async function settingsView(page){
     <div class="row" style="margin-top:8px">${[["wake","Wake word (off = push-to-talk only; the mic then streams only while you hold the key)"],["followup","Listen for a reply without the wake word"],["announce","Announce finished tasks and questions"],["autostart","Start with the app"]].map(([k,l])=>`<label class="hint"><input type="checkbox" data-vflag="${k}" ${vc[k]?"checked":""}> ${l}</label>`).join("")}</div></div>
   <h2>Updates</h2><div class="set"><div class="row"><span id="updInfo" class="hint" style="flex:1">checking…</span>
     <select class="f" id="updMode">${[["notify","Tell me"],["auto","Install automatically when idle"],["off","Never check"]].map(([k,l])=>`<option value="${k}" ${(st.update?.mode||"notify")===k?"selected":""}>${l}</option>`).join("")}</select>
-    <button class="btn" id="updCheck">Check</button><button class="btn primary" id="updGo" hidden>Update &amp; restart</button></div></div>
+    <button class="btn" id="updCheck">Check</button><button class="btn primary" id="updGo" hidden>Update &amp; restart</button></div>
+    <p class="hint">“Tell me” shows an update here and leaves installing to you. “Install automatically” checks every 6 hours and restarts desk when nothing is running.</p><div id="updLog"></div></div>
   <h2>Morning briefing</h2><div class="set"><div class="row">
     <label class="hint"><input type="checkbox" id="brOn" ${(st.briefing?.enabled)!==false?"checked":""}> Deliver daily at</label><input class="f" id="brTime" type="time" value="${esc(st.briefing?.time||"07:30")}" style="width:110px">
     <label class="hint"><input type="checkbox" id="brPush" ${(st.briefing?.push)!==false?"checked":""}> notification</label><label class="hint"><input type="checkbox" id="brSpeak" ${(st.briefing?.speak)!==false?"checked":""}> speak it if Jarvis is on</label>
@@ -1112,9 +1113,11 @@ async function settingsView(page){
   $$("[data-delapi]").forEach(b=>b.onclick=async()=>{await api("/api/apis/"+b.dataset.delapi,{method:"DELETE"});settingsView(page)});
   $("#apiAdd").onclick=async()=>{const preset=$("#apiPreset").value;try{await post("/api/apis",{preset,api_key:$("#apiKey").value.trim(),base_url:preset?"":$("#apiUrl").value.trim()});toast("Endpoint added");settingsView(page)}catch(e){toast(e.message)}};
   $("#sSave").onclick=async()=>{try{const r=await post("/api/setup/search",{provider:$("#sProv").value,url:$("#sUrl").value.trim(),api_key:$("#sKey").value.trim(),enabled:true});toast(r.ok?`✓ search works (${r.test.backend}, ${r.test.results} results)`:"✗ search returned nothing")}catch(e){toast(e.message)}};
-  const showUpd=u=>{$("#updInfo").textContent=u.error&&!u.available?`${u.current} (${u.kind} install) · couldn't check: ${u.error}`:`${u.current} (${u.kind} install) · `+(u.available?`update available${u.behind?`: ${u.behind} new commit${u.behind>1?"s":""}`:": "+u.latest}${u.dirty?" — local changes block it":""}${u.notes?"\n"+u.notes:""}`:"up to date");
+  const showUpd=u=>{if(!$("#updInfo"))return;if(u.build)u={...u,current:`Version ${u.current}, build ${u.build}`};
+    $("#updLog").innerHTML=(u.recent||[]).length?`<h4 style="margin-top:12px">Newest changes on this desk</h4><ul class="hint">${u.recent.map(r=>`<li>${esc(r.text)} · ${ago(r.at)}</li>`).join("")}</ul>`:"";
+    $("#updInfo").textContent=u.error&&!u.available?`${u.current} (${u.kind} install) · couldn't check: ${u.error}`:`${u.current} (${u.kind} install) · `+(u.available?`update available${u.behind?`: ${u.behind} new commit${u.behind>1?"s":""}`:": "+u.latest}${u.dirty?" — local changes block it":""}${u.notes?"\n"+u.notes:""}`:"up to date");
     $("#updGo").hidden=!u.available||u.kind==="docker";if(u.kind==="docker"&&u.available)$("#updInfo").textContent+=" — run: docker compose pull && docker compose up -d"};
-  api("/api/update").then(showUpd);$("#updCheck").onclick=async()=>showUpd(await api("/api/update?force=true"));
+  api("/api/update").then(showUpd).then(()=>api("/api/update?force=true")).then(showUpd).catch(()=>{});$("#updCheck").onclick=async()=>showUpd(await api("/api/update?force=true"));
   $("#updGo").onclick=async()=>{if(!confirm("Update now? The app restarts and running tasks are interrupted."))return;$("#updGo").disabled=true;
     try{const r=await post("/api/update/apply",{});toast(r.ok?"Updated. Restarting…":r.output);if(r.ok)setTimeout(function w(){fetch("/api/health").then(x=>x.ok?location.reload():setTimeout(w,1500)).catch(()=>setTimeout(w,1500))},2500)}catch(e){toast(e.message)}$("#updGo").disabled=false};
   $("#brNow").onclick=async()=>{await save(false);await post("/api/briefing/send");toast("Briefing sent")};
