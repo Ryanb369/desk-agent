@@ -188,6 +188,14 @@ def test_usage_covers_every_account(desk, monkeypatch):
     assert subs["claude"]["windows"]["seven_day"]["resets_at"] == 4071218400  # the year in the text counts
     assert plan_usage.summary()["windows"]["seven_day"]["utilization"] == .7
     assert {x["name"] for x in desk.get("/api/plan-usage").json()["accounts"]} >= set(week)
+    url = f"/api/ai-accounts/{name}"
+    assert desk.patch(url, json={"label": "Work"}).status_code == desk.patch(url, json={"color": "#12AB9f"}).status_code == 200
+    assert desk.patch(url, json={"color": "red;x"}).status_code == 400 and desk.patch("/api/ai-accounts/nope", json={"color": "3"}).status_code == 404
+    desk.patch("/api/ai-accounts/claude", json={"color": "7"})
+    subs = {x["name"]: x for x in desk.get("/api/usage").json()["subscriptions"]}
+    assert (subs[name]["color"], subs[name]["nick"], subs["claude"]["color"], subs["codex"]["color"]) == ("#12ab9f", "Work", "7", "")
+    settings_store.get()["ai_colors"] = {}
+    settings_store.save()
     plan_usage.forget(name)
     assert name not in plan_usage._load()["accounts"]
 

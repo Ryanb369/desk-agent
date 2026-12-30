@@ -1104,7 +1104,7 @@ async def _subscriptions(fresh: bool = False) -> list[dict]:
         await plan_usage.refresh_all({p["name"]: reg[p["name"]].binary() for p in ps if p["family"] in accounts.TYPES})
     day, week = await db.provider_spend(86400), await db.provider_spend(7 * 86400)
     zero = {"usd": 0.0, "tasks": 0}
-    return [{"name": p["name"], "label": p["title"], "family": p["family"], "nick": p["nick"], "email": p["catalog"]["email"],
+    return [{"name": p["name"], "label": p["title"], "family": p["family"], "nick": p["nick"], "color": accounts.color(p["name"]), "email": p["catalog"]["email"],
              "plan": p["catalog"]["plan"], "enabled": p["enabled"], "reports": p["family"] in accounts.TYPES,
              "day": day.get(p["name"], zero), "week": week.get(p["name"], zero), **plan_usage.accounts_view(p["name"])} for p in ps]
 

@@ -33,6 +33,7 @@ SHARED = {
     "codex": ("AGENTS.md", "config.toml", "skills", "prompts", "rules"),
 }
 URL_RE = re.compile(r"https://\S+")
+COLOR_RE = re.compile(r"[1-8]|#[0-9a-fA-F]{6}")
 
 
 def family(name: str) -> str:
@@ -274,6 +275,21 @@ def label(name: str) -> str:
     return next((a.get("label", "") for a in listing() if a["id"] == name), "")
 
 
+def color(name: str) -> str:
+    return (settings_store.get().get("ai_colors") or {}).get(name, "")
+
+
+def set_color(name: str, value: str) -> bool:
+    """`value` is "1".."8", "#rrggbb", or "" for the automatic colour."""
+    if name not in TYPES and not any(a["id"] == name for a in listing()):
+        return False
+    if value and not COLOR_RE.fullmatch(value):
+        raise ValueError("a colour is 1 to 8 or #rrggbb")
+    settings_store.get().setdefault("ai_colors", {})[name] = value.lower()
+    settings_store.save()
+    return True
+
+
 def _forget(name: str) -> None:
     from server import catalog, plan_usage
 
@@ -292,6 +308,7 @@ async def remove(name: str) -> bool:
     await cancel_login(name)
     data = settings_store.get()
     data["ai_accounts"] = [a for a in listing() if a["id"] != name]
+    (data.get("ai_colors") or {}).pop(name, None)
     r = data["routing"]
     r["kinds"] = {k: "" if v == name else v for k, v in (r.get("kinds") or {}).items()}
     r["disabled"] = [n for n in r.get("disabled") or [] if n != name]

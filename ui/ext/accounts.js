@@ -2,8 +2,21 @@
 (()=>{
 const NAME={claude:"Claude",codex:"ChatGPT"};
 const PLAN=p=>String(p||"").replace(/^Claude\s+/i,"").replace(/^./,c=>c.toUpperCase());
+const COLORS=["Blue","Orange","Teal","Yellow","Pink","Green","Violet","Red"];
 let flow=null,poll=0;  // the sign-in on screen
 const enc=encodeURIComponent;
+
+/* the account's colour in the usage bar: eight that suit light and dark, or any other */
+const inBar=n=>accts(S.usage?.subscriptions).find(a=>a.name===n);
+function colorHtml(e){const a=inBar(e.name);if(!a)return"";
+  const now=a.color,own=now.startsWith("#");
+  return `<details class="aicol" data-aicol="${esc(e.name)}" style="--c:${now}"><summary><i class="udot"></i>Color</summary><div class="swatches" role="group" aria-label="Color for this account">${COLORS.map((c,i)=>`<button class="swatch" style="--c:var(--u${i+1})" data-aiset="${i+1}" title="${c}" aria-label="${c}" aria-pressed="${now===`var(--u${i+1})`}"></button>`).join("")}<label class="swatch own" title="Any color" aria-label="Any color"${own?` style="--c:${now}" data-on`:""}><input type="color" value="${own?now:"#8888ff"}" data-aipick></label></div></details>`}
+async function setColor(box,color){const n=box.dataset.aicol;
+  try{await api(`/api/ai-accounts/${enc(n)}`,{method:"PATCH",body:{color}})}catch(x){return toast(x.message)}
+  const s=S.usage.subscriptions.find(x=>x.name===n);if(s)s.color=color;paintUsage();loadPlan();
+  const v=acctColor(color),own=box.querySelector(".own");box.style.setProperty("--c",v);
+  box.querySelectorAll("[data-aiset]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.aiset===color));
+  own.toggleAttribute("data-on",v===color);if(v===color)own.style.setProperty("--c",v);else own.style.removeProperty("--c")}
 
 function card(e){const c=e.catalog,n=c.models.length,who=e.nick||c.email||(e.available?"Signed in":"Not signed in");
   const sub=[e.nick&&c.email,c.plan&&PLAN(c.plan)+" plan",n&&`${n} models, checked ${ago(c.at)}`].filter(Boolean).join(" · ")||(e.available?"Reading its models…":e.detail);
@@ -13,6 +26,7 @@ function card(e){const c=e.catalog,n=c.models.length,who=e.nick||c.email||(e.ava
     <div class="hint" style="margin-top:4px">${esc(sub)}</div>
     ${c.error?`<div class="merr">Couldn't refresh the models: ${esc(c.error)}</div>`:""}
     ${live&&n?`<details class="aimods"><summary>Models</summary><div class="chips">${c.models.map(m=>`<span class="tag" title="${esc(m.desc||m.id)}">${esc(m.label)}</span>`).join("")}</div></details>`:""}
+    ${live?colorHtml(e):""}
     <div class="row" style="margin-top:10px">${live?`<button class="btn sm" data-aitest="${esc(e.name)}">Test</button><button class="btn sm" data-airen="${esc(e.name)}" data-was="${esc(e.nick)}">Rename</button>`:""}
       <button class="btn sm ${live?"":"primary"}" data-ailogin="${esc(e.name)}" data-kind2="${e.family}">${live?"Sign in again":"Sign in"}</button>
       ${e.extra?`<button class="btn sm danger" data-aidel="${esc(e.name)}" data-who="${esc(who)}">Remove</button>`:""}</div></div>`}
@@ -32,7 +46,8 @@ function flowHtml(){if(!flow)return"";const k=NAME[flow.type],f=flow;
       <li>Enter the code there. This page continues on its own.</li></ol>
     <p class="hint">The page signs in whichever ChatGPT account that browser is using. For a second account, use a private window. If it refuses the code, turn on device code sign-in under ChatGPT → Settings → Security.</p>${close}</div>`}
 
-function draw(){const b=$("#aiAccounts");if(!b)return;const shown=S.execs.filter(e=>NAME[e.family]).sort((a,c)=>a.family.localeCompare(c.family));
+function draw(){const b=$("#aiAccounts");if(!b)return;if(!S.usage)loadUsage().then(()=>S.usage&&draw());  // the colours come with it
+  const shown=S.execs.filter(e=>NAME[e.family]).sort((a,c)=>a.family.localeCompare(c.family));
   b.innerHTML=`<div class="row" style="margin-bottom:12px"><button class="btn primary" data-aiadd="claude">Add Claude account</button><button class="btn primary" data-aiadd="codex">Add ChatGPT account</button><span class="spacer"></span><button class="btn" data-airefresh>Refresh models</button></div>
     <div id="aiFlow">${flowHtml()}</div>${shown.map(card).join("")}`}
 const drawFlow=()=>{const f=$("#aiFlow");if(f)f.innerHTML=flowHtml()};
@@ -57,9 +72,11 @@ hook("click",e=>{const t=e.target,on=s=>t.closest?.(s);let b;
   if(on("[data-aicode]")){sendCode();return true}
   if(on("[data-aicopy]")){navigator.clipboard?.writeText(flow.code).then(()=>toast("Copied"),()=>toast("Select the code to copy it"));return true}
   if(on("[data-aicancel]")){clearTimeout(poll);const n=flow?.name;flow=null;drawFlow();if(n)api(`/api/ai-accounts/${enc(n)}/login`,{method:"DELETE"}).catch(()=>{});return true}
-  if(b=on("[data-airen]")){const v=prompt("Name for this account (empty uses its email)",b.dataset.was);if(v!==null)api(`/api/ai-accounts/${enc(b.dataset.airen)}`,{method:"PATCH",body:{label:v}}).then(refreshExecs).then(draw).catch(x=>toast(x.message));return true}
+  if(b=on("[data-aiset]")){setColor(b.closest("[data-aicol]"),b.dataset.aiset);return true}
+  if(b=on("[data-airen]")){const v=prompt("Name for this account (empty uses its email)",b.dataset.was);if(v!==null)api(`/api/ai-accounts/${enc(b.dataset.airen)}`,{method:"PATCH",body:{label:v}}).then(()=>Promise.all([refreshExecs(),loadUsage()])).then(draw).catch(x=>toast(x.message));return true}
   if(b=on("[data-aidel]")){if(confirm(`Remove ${b.dataset.who} from desk? Its saved login on this machine is deleted. Your chats stay.`))api(`/api/ai-accounts/${enc(b.dataset.aidel)}`,{method:"DELETE"}).then(refreshExecs).then(draw).then(()=>toast("Removed")).catch(x=>toast(x.message));return true}
   if(b=on("[data-airefresh]")){b.disabled=true;b.textContent="Refreshing…";post("/api/models/refresh").then(async r=>{await refreshExecs();draw();const n=Object.values(r.counts).reduce((a,c)=>a+c,0),bad=Object.keys(r.errors);toast(bad.length?`${n} models. No answer from ${bad.join(", ")}`:`${n} models`)}).catch(x=>{toast(x.message);draw()});return true}
 });
+document.addEventListener("change",e=>{if(e.target.matches?.("[data-aipick]"))setColor(e.target.closest("[data-aicol]"),e.target.value)});
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="aiCode"){e.preventDefault();sendCode()}});
 })();

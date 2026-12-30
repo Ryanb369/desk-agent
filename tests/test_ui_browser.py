@@ -474,9 +474,13 @@ def test_usage_bar_has_a_slice_per_account(wide, phone):
         g.js(f"(()=>{{const a={acct};loadUsage=async()=>{{}};S.usage.subscriptions=[a('claude','claude','ann@x.io',.6,1),a('claude:1','claude','work@x.io',.2,.1),a('codex','codex','g@x.io',0,0)];paintUsage()}})()")
         assert g.p.locator(f"{bar} .uslice").count() == 3 and g.p.is_visible(bar)
         text = g.p.locator(bar).inner_text()
-        assert "ann" in text and "5h full" in text and "20%" in text and "ChatGPT" in text
+        assert text.split() == ["100%", "20%", "0%"]  # each account's limit closest to full
         assert len(set(g.js(f"$$('{bar} .utrack i').map(e=>getComputedStyle(e).backgroundColor)"))) == 3
         g.shot(f"usage-bar-{bar[1:]}")
+    wide.p.click("#statusBtn")
+    menu = wide.p.locator("#useMenu").inner_text()
+    assert all(x in menu for x in ("ann", "work", "ChatGPT", "60%", "100%"))
+    wide.shot("usage-menu")
     phone.p.click("#tabUse")
     phone.until("S.view==='usage'")
     assert phone.p.locator("#usage .ugrid .urow").count() == 3
