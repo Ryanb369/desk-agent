@@ -48,7 +48,7 @@ async function sendCode(){const v=$("#aiCode")?.value.trim();if(!v)return toast(
   try{const s=await post(`/api/ai-accounts/${enc(flow.name)}/code`,{code:v});flow.state="";step(s)}catch(e){flow={...flow,busy:false,state:"error",error:e.message};drawFlow()}}
 
 hook("settings",body=>{const h=[...body.querySelectorAll("h2")].find(x=>x.textContent==="Executors");if(!h)return;
-  h.insertAdjacentHTML("beforebegin",`<h2>AI accounts</h2><p class="hint" style="margin-top:-6px">Every account's models appear in the model menu of the message box. Auto uses your main accounts; added accounts only do work you send them.</p><div id="aiAccounts"></div>`);draw()});
+  h.insertAdjacentHTML("beforebegin",`<h2>AI accounts</h2><p class="hint" style="margin-top:-6px">In the message box, pick an account, then one of its models. Auto uses your main accounts; added accounts only do work you send them.</p><div id="aiAccounts"></div>`);draw()});
 hook("click",e=>{const t=e.target,on=s=>t.closest?.(s);let b;
   if(b=on("[data-aiadd]")){begin(b.dataset.aiadd);return true}
   if(b=on("[data-ailogin]")){begin(b.dataset.kind2,b.dataset.ailogin);return true}

@@ -325,11 +325,14 @@ def test_project_segments_swipe_and_file_viewer(phone):
 
 def test_composer_unfolds_and_starts_a_session(phone):
     phone.js("setView('home')")
-    assert not phone.p.is_visible("#cAgent")
+    assert not phone.p.is_visible("#cAcct")
     phone.p.tap("#cmd")
-    phone.until("$('#cAgent').checkVisibility()&&document.body.classList.contains('kb')")
+    phone.until("$('#cAcct').checkVisibility()&&document.body.classList.contains('kb')")
     phone.shot("composer-open")
     phone.p.fill("#cmd", "Name three prime numbers")
+    assert not phone.p.is_visible("#cAgent")  # Auto has no model to pick
+    phone.p.select_option("#cAcct", "mock")
+    assert phone.js("[$('#cAgent').value,...[...$('#cAgent').options].map(o=>o.textContent)]") == ["mock|standard", "fast", "standard", "deep"]
     phone.p.select_option("#cAgent", "mock|fast")
     phone.p.tap("#ssend")
     phone.until("S.view==='session'&&S.sess!=='new'&&/Mock answer/.test($('#sthread').textContent)")

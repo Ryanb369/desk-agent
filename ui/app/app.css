@@ -498,7 +498,7 @@ input.f,select.f,textarea.f{background:var(--card);border-color:var(--line);bord
   .composer:not(.open) .cpill{flex-direction:row;align-items:flex-end}.composer:not(.open) textarea{flex:1;min-width:0}.composer:not(.open) .crow{flex:none}.composer:not(.open) .crow>:not(.send,.stopb){display:none}
   .copts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent)}.copts>*{flex:none}
   .composer.open .copts>*{animation:chipin var(--med) var(--ease) backwards}
-  .ctl,.tog{min-height:44px}.crow .hint{display:none}.ctl{max-width:44vw}
+  .ctl,.tog{min-height:44px}.crow .hint{display:none}.ctl{max-width:44vw}#cAcct,#cAgent{order:-1}  /* both visible without scrolling the row */
   .tacts button{min-height:44px}#sext .rvbar>.btn{min-height:44px}
 }
 /* ---------- motion ---------- */
