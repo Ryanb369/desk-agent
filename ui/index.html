@@ -605,7 +605,7 @@ const newOpt=()=>{try{return{agent:"",access:"full",proj:"auto",auto:false,...JS
 const saveNewOpt=o=>{try{localStorage.setItem("desk_opt",JSON.stringify({agent:o.agent,access:o.access}))}catch{}};
 function sessOpt(x){const L=x.last,m=L.meta||{},req=m.requested_provider;return{agent:req?normAgent(m.model?`${req}|m:${m.model}`:`${req}|${L.tier}`):"",access:m.access||"full"}}
 const optKey=()=>S.view==="session"&&S.sess!=="new"?S.sess:"new";
-const curOpt=()=>S.opt[optKey()]||(S.opt[optKey()]=optKey()==="new"?newOpt():sessOpt(sess(S.sess)));
+const curOpt=()=>S.opt[optKey()]||(S.opt[optKey()]=optKey()==="new"?{...newOpt(),proj:spaceProj()}:sessOpt(sess(S.sess)));
 /* A choice is "executor|tier", or "executor|m:model" for an exact model. Each executor reports its own models (e.catalog);
    one that can't falls back to its three tiers. */
 const execOf=n=>S.execs.find(e=>e.name===n);
@@ -814,7 +814,8 @@ async function sendSession(now){
 async function stopSess(id){try{const r=await post(`/api/sessions/${id}/stop`);toast(r.stopped?"Stopped":"Nothing running")}catch(e){toast(e.message)}}
 async function forkTurn(tid,text){try{const t=await post(`/api/tasks/${tid}/fork`,{text:text||"Continue from here."});put("tasks",t);toast("Forked into a new session");setView("session",t.id)}catch(e){toast(e.message)}}
 async function retryTurn(tid){try{const t=await post(`/api/tasks/${tid}/retry`);put("tasks",t);render(true)}catch(e){toast(e.message)}}
-const newSess=(p)=>{S.opt.new={...newOpt(),...(p!==undefined?{proj:p}:{})};setView("session","new")};
+/* a new chat belongs to the space you're in; in All spaces desk picks the project */
+const newSess=(p=spaceProj())=>{S.opt.new={...newOpt(),proj:p};setView("session","new")};
 /* ---------- recurring tasks ---------- */
 const CRON_LABEL={"0 * * * *":"Hourly","0 9 * * *":"Daily 09:00","0 9 * * 1-5":"Weekdays 09:00","0 9 * * 1":"Mondays 09:00"};
 function schedHtml(p){
@@ -1396,7 +1397,7 @@ $("#palIn").addEventListener("keydown",e=>{const n=S.palFlat?.length||0;
   else if(e.key==="Enter"){e.preventDefault();palGo(S.palSel)}else if(e.key==="Escape"){e.preventDefault();closePal()}});
 $("#palList").addEventListener("click",e=>{const b=e.target.closest("[data-pi]");if(b)palGo(+b.dataset.pi)});
 $("#pal").addEventListener("mousedown",e=>{if(e.target.id==="pal")closePal()});
-function showKeys(){const K=[["⌘K","Search sessions, projects and actions"],["C","New session (in the current project)"],["J / K","Next / previous session"],["I","Today"],["1 – 9","All spaces, then each project"],["⌘I","Workbench"],["⌘\\","Show or hide the sidebar"],["[","Back"],["R","Refresh"],["⇧F10","Actions for the focused session or card"],["↵","Send · queues while the agent is working"],
+function showKeys(){const K=[["⌘K","Search sessions, projects and actions"],["C","New session (in the current space)"],["J / K","Next / previous session"],["I","Today"],["1 – 9","All spaces, then each project"],["⌘I","Workbench"],["⌘\\","Show or hide the sidebar"],["[","Back"],["R","Refresh"],["⇧F10","Actions for the focused session or card"],["↵","Send · queues while the agent is working"],
   ["⌘↵","Interrupt and send now"],["Esc","Stop the running turn"],["⌘.","Stop the running turn"],["/","Commands in the message box: /plan /edit /full /model /fork /stop /autopilot …"],["?","This list"]];
   const G=[["Swipe left or right","Next or previous space; in a project, Sessions, Files, Overview"],["Swipe a session left","Archive (with Undo)"],["Swipe a session right","Mark as read"],["Press and hold","Actions for a session, project or card"],["Swipe from the left edge","Back"],["Pull down at the top","Refresh"],["Drag a sheet down","Close it"]],T=L=>`<div class="keys">${L.map(([k,d])=>`<span class="kbd">${k}</span><span>${d}</span>`).join("")}</div>`;
   showModal(`<h3>Shortcuts and gestures</h3>${TOUCH?T(G)+`<h3 style="margin-top:22px">Keyboard</h3>`+T(K):T(K)+`<h3 style="margin-top:22px">Touch</h3>`+T(G)}<div class="mfoot"><button class="btn" onclick="closeModal()">Close</button></div>`)}
@@ -1536,7 +1537,7 @@ document.addEventListener("keydown",e=>{
     const x=S.view==="session"&&sess(S.sess);if(x&&x.busy&&!x.g&&(!typingIn||e.target.id==="scmd"&&!e.target.value)){e.preventDefault();return stopSess(x.id)}
     if(typingIn)e.target.blur()}
   if(!typingIn&&!mod&&!e.altKey){
-    if(e.key==="c"||e.key==="n"){e.preventDefault();return newSess(S.view==="project"?S.proj:S.view==="session"&&sess(S.sess)?sess(S.sess).proj:undefined)}
+    if(e.key==="c"||e.key==="n"){e.preventDefault();return newSess(S.view==="project"?S.proj:undefined)}
     if(e.key==="j"||e.key==="k"){e.preventDefault();return stepSess(e.key==="j"?1:-1)}
     if(e.key==="?"){e.preventDefault();return showKeys()}
     if(e.key==="i"){e.preventDefault();return setView("home")}
@@ -1550,7 +1551,7 @@ $("#scrim").onclick=closeDrawer;
 $("#theme").onclick=()=>applyTheme(document.documentElement.dataset.theme==="light"?"dark":"light");
 function syncChrome(){const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()||"#fdfcf9"}
 /* ---------- shell: menu, viewport that follows the on-screen keyboard, jump-to-latest ---------- */
-$("#tbNew").onclick=$("#tabNew").onclick=()=>newSess(S.view==="project"?S.proj:S.view==="session"&&sess(S.sess)?sess(S.sess).proj:undefined);
+$("#tbNew").onclick=$("#tabNew").onclick=()=>newSess(S.view==="project"?S.proj:undefined);
 const inChat=()=>!!$("#thread,#sthread");
 $("#main").addEventListener("scroll",()=>{const m=$("#main");S.atEnd=m.scrollTop+m.clientHeight>=m.scrollHeight-80;$("#toLatest").hidden=S.atEnd||!inChat()},{passive:true});
 $("#toLatest").onclick=()=>scrollEnd(true);

@@ -96,8 +96,8 @@ class Page:
         self.p.wait_for_function("window.S===undefined&&typeof S!=='undefined'&&S.loaded&&S.booted")
         self.cdp = self.ctx.new_cdp_session(self.p)
 
-    def js(self, code):
-        return self.p.evaluate(code)
+    def js(self, code, arg=None):
+        return self.p.evaluate(code, arg)
 
     def until(self, code):
         self.p.wait_for_function(code)
@@ -340,6 +340,32 @@ def test_chat_list_titles_and_the_line_under_them(phone):
     assert phone.p.inner_text(row + " .sn") == "My own name"
     phone.js("S.tasks[X].title='Add retries to the payment webhook',setSubtext(false)")
     phone.until("!S.subtext&&!$('#sessPage .srow .ss')")
+
+
+def test_a_new_chat_belongs_to_the_open_space(wide, phone):
+    for g, button in ((wide, "#newChat"), (phone, "#tabNew")):
+        first, second = g.js("navSpaces().slice(0,2)")
+        other = g.js(f"sessionList().find(x=>x.proj==={second!r}).id")
+        for space, want in ((first, first), (None, "auto")):
+            g.js("s=>{setView('sessions');setSpace(s)}", space)
+            g.p.click(button)
+            g.until("S.sess==='new'&&!!$('#cProj')")
+            assert g.p.input_value("#cProj") == want
+            g.js(f"setView('session',{other!r})")  # reading a chat from elsewhere doesn't change it
+            g.js("document.activeElement.blur()")
+            g.p.keyboard.press("c")
+            g.until("S.sess==='new'&&!!$('#cProj')")
+            assert g.p.input_value("#cProj") == want
+        g.js("s=>setSpace(s)", second)  # an open new chat follows the space
+        assert g.p.input_value("#cProj") == second
+        g.p.reload()
+        g.until("typeof S!=='undefined'&&S.loaded&&S.booted&&S.sess==='new'&&!!$('#cProj')")
+        assert g.p.input_value("#cProj") == second
+    wide.p.fill("#scmd", "Say hello from this space")
+    wide.p.select_option("#cAcct", "mock")
+    wide.p.click("#ssend")
+    wide.until("S.sess!=='new'&&!!sess(S.sess)")
+    assert wide.js("sess(S.sess).proj===S.space")
 
 
 def test_composer_unfolds_and_starts_a_session(phone):

@@ -48,7 +48,7 @@ Read and unread are kept by the server, so reading a session on one device clear
 | key | |
 |---|---|
 | <kbd>⌘K</kbd> | search sessions, projects and actions |
-| <kbd>C</kbd> | new session (in the current project) |
+| <kbd>C</kbd> | new session (in the current space; in All spaces desk picks the project) |
 | <kbd>J</kbd> / <kbd>K</kbd> | next / previous session |
 | <kbd>I</kbd> | Inbox |
 | <kbd>⌘.</kbd> / <kbd>Esc</kbd> | stop the running turn |

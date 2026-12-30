@@ -6,6 +6,7 @@ const store=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);v===null
 S.space=store("desk_space");  // null: every project
 S.needsAll=false;S.navQ="";
 const inSpace=x=>S.space===null||x.proj===S.space;
+const spaceProj=()=>S.space===null?"auto":S.space;  // where a new chat goes
 const spaceName=()=>S.space===null?"All spaces":pname(S.space);
 const hueOf=p=>{let h=0;for(const c of p||"")h=(h*31+c.charCodeAt(0))>>>0;return h%360};
 const mono=p=>{const w=pname(p).split(/[\s_.-]+|(?<=[a-z])(?=[A-Z])/).filter(Boolean);return((w[0]?.[0]||"?")+(w[1]?.[0]||w[0]?.[1]||"")).toUpperCase()};
@@ -66,6 +67,7 @@ function spacesHtml(){
     +`<button class="space add" data-addproj title="Add project" aria-label="Add project">${icon("plus")}</button>`;
 }
 function setSpace(p){S.space=p;S.needsAll=false;S.more.all=false;store("desk_space",p);projNav();
+  if(S.view==="session"&&S.sess==="new"){curOpt().proj=spaceProj();const c=$("#cProj");if(c)c.value=spaceProj()}  // an open new chat follows
   if(!PHONE.matches)glide($("#sessNav"),[{opacity:0,transform:"translateY(6px)"},{opacity:1,transform:"none"}],240)}
 /* the light behind the glass takes the colour of the space you're in */
 const tint=()=>document.documentElement.style.setProperty("--sp",S.space===null?"var(--accent)":`hsl(${hueOf(S.space)} 55% 55%)`);
