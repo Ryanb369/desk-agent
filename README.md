@@ -128,6 +128,16 @@ status and has a **Test** button for each.
 | API endpoints | Settings → Add an API endpoint | API key | ask, research, planning |
 | Browser | `playwright install chromium` (done by the installer) | your saved logins in `browser_profile/` | web tasks |
 
+**Several accounts.** Settings → AI accounts signs in to any number of Claude and ChatGPT accounts, from your phone
+too: open the link, approve, done. Each account keeps its own login in `data/accounts/`, and its models appear in
+the model menu under its name. *Auto* only uses the main accounts (the ones `claude` and `codex` use in a terminal);
+added ones do the work you send them, or a kind you pin to them under Routing preference. Claude accounts share your
+CLAUDE.md, skills, plugins and transcripts, so a chat can switch between them and keep its context. Switching between
+Claude and ChatGPT passes the recent conversation along. The weekly-limit settings under Budget follow the main Claude account.
+
+**Models.** Desk asks Claude Code, Codex and API endpoints which models your account has (no tokens used), every
+six hours and when you press *Refresh models*, so new ones show up by themselves.
+
 ### CLI
 
 ```bash

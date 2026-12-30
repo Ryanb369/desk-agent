@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from loguru import logger
 from pydantic import BaseModel
 
-from . import __version__, agents_hub, artifact_site, artifacts, auth, briefing, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, worktrees
+from . import __version__, agents_hub, artifact_site, artifacts, auth, briefing, catalog, config, links, mcp, mcp_oauth, providers, schedules, settings_store, spaces, update, worktrees
 from . import ext, groups
 from . import claude_sessions, desk_context, plan_usage, projects_home
 from .claude_sessions import digest as claude_digest
@@ -494,7 +494,7 @@ async def fork_task(task_id: str, body: SendIn) -> dict:
     await _task(task_id)
     try:
         return public(await orch.fork(task_id, body.text.strip() or "Continue from here.", access=body.access,
-                                      provider=body.provider, tier=body.tier, kind=body.kind))
+                                      provider=body.provider, tier=body.tier, kind=body.kind, model=body.model))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -895,6 +895,8 @@ async def claude_sessions_digest(days: float = 7, limit: int = 20) -> dict:
 async def executors() -> dict:
     providers.invalidate()
     st = await asyncio.to_thread(providers.status)
+    ready = {p["name"] for p in st if p["available"]}
+    catalog.refresh_soon([p for n, p in providers.registry().items() if n in ready])
     return {"executors": st, "routing": settings_store.get().get("routing"), "presets": PRESETS}
 
 

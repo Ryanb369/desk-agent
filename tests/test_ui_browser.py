@@ -428,7 +428,7 @@ def test_session_work_by_tapping(phone):
     phone.js("setView('settings')")
     phone.until("$$('[data-setg]').length>0")
     groups = phone.js("[...$$('[data-setg]')].map(b=>b.dataset.setg)")
-    assert len(groups) == 17
+    assert len(groups) == 18
     for g in groups:
         phone.js(f"setView('settings','{g}')")
         phone.until("[...$$('.sgrp')].filter(e=>e.checkVisibility()&&e.textContent.trim()).length===1")
@@ -452,7 +452,7 @@ def test_desktop_navigation_keys_and_settings_groups(wide):
             p.click("#statusBtn")
         p.click(f'.nav-item[data-view="{v}"]')
         wide.until(f"S.view==='{v}'")
-    wide.until("$$('.sgrp').length===17")
+    wide.until("$$('.sgrp').length===18")
     p.click('[data-setg="budget"]')
     p.fill("#bGoal", "7")
     p.click('[data-setg="about-you"]')
